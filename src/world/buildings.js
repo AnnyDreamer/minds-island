@@ -406,55 +406,148 @@ function lighthouse(rand) {
 }
 
 // ── 周边建筑线：中小件，大件留给中央地标去进化 ──────────
-const LINES = {
-  family:     [fence, hut, bench, swing, windmill],
-  friendship: [bench, tent, lamp, bridge, banner],
-  passion:    [banner, fence, pier, tent, tower],
-  honesty:    [lamp, bench, arch, fence, tower],
-  goofball:   [seesaw, banner, swing, tent, lamp],
+// ── 零件表：图鉴和图纸都从这里取件 ─────────────────────
+export const PARTS = {
+  fence, bench, lamp, tent, hut, swing, seesaw, banner, bridge, windmill,
+  tower, treehouse, pier, arch, campfire, flagpole, balloon, cairn,
+  carousel, ferris, castle, lighthouse,
 };
-const FALLBACK = [fence, bench, lamp, hut, arch];
 
-// ── 中央地标的四个阶段：记忆攒够了就整个换一座 ──────────
-// 每项是 [零件, 缩放, x, z]
-const STAGES = {
-  family: [
-    [[tent, 1.0, 0, 0]],
-    [[hut, 1.15, 0, 0], [fence, 1.0, 0, 0.95]],
-    [[hut, 1.7, -0.35, 0], [hut, 1.0, 0.95, 0.35], [fence, 1.3, 0, 1.35], [lamp, 0.8, 0.9, -0.55]],
-    [[castle, 1.2, 0, 0], [lamp, 0.85, 1.65, 0.95]],
-  ],
-  friendship: [
-    [[campfire, 1.0, 0, 0]],
-    [[campfire, 1.1, 0, 0], [bench, 1.0, -0.85, 0.3], [bench, 1.0, 0.85, -0.2]],
-    [[treehouse, 1.25, 0, 0], [campfire, 0.9, 1.05, 0.5], [bench, 0.9, -0.95, 0.4]],
-    [[treehouse, 1.6, -0.25, 0], [treehouse, 1.0, 1.5, 0.65], [bridge, 1.05, 0.3, -1.4], [banner, 1.0, -1.35, 0.95]],
-  ],
-  passion: [
-    [[flagpole, 1.0, 0, 0]],
-    [[flagpole, 1.1, -0.5, 0], [pier, 0.9, 0.75, 0.2]],
-    [[tower, 1.35, 0, 0], [flagpole, 0.9, 1.05, 0.6]],
-    [[lighthouse, 1.5, 0, 0], [pier, 1.1, 1.5, 0.55], [banner, 1.0, -1.35, 0.75]],
-  ],
-  honesty: [
-    [[lamp, 1.0, 0, 0]],
-    [[arch, 1.0, 0, 0], [lamp, 0.9, -0.95, 0.4]],
-    [[tower, 1.4, 0, 0], [arch, 0.95, 0, 1.35], [lamp, 0.85, 1.15, 0.5]],
-    [[lighthouse, 1.55, 0, 0], [arch, 1.1, 0, 1.75], [lamp, 0.9, -1.45, 0.65], [bench, 1.0, 1.35, 0.85]],
-  ],
-  goofball: [
-    [[balloon, 1.0, 0, 0]],
-    [[seesaw, 1.1, 0, 0], [balloon, 0.9, 0.85, -0.6]],
-    [[carousel, 1.2, 0, 0], [balloon, 0.9, 1.35, 0.5]],
-    [[ferris, 1.4, -0.15, 0, 0.62], [carousel, 0.9, 1.65, 0.8], [banner, 1.0, -1.45, 0.9]],
-  ],
-};
-const STAGE_FALLBACK = [
-  [[cairn, 1.0, 0, 0]],
-  [[cairn, 1.3, 0, 0], [fence, 1.0, 0, 0.9]],
-  [[tower, 1.3, 0, 0]],
-  [[castle, 1.5, 0, 0]],
+/**
+ * 图纸库：一张图纸就是一条完整的成长线。
+ * 用户先挑这座岛最后要长成什么样，记忆再推着它一阶一阶长过去 ——
+ * 选的是目标，攒的是过程。
+ *
+ * stages[k].items 每一项是 [零件, 缩放, x, z, 转角]
+ * side 是周边会盖起来的中小件（每 2.5 条记忆一座，最多 5 座）
+ */
+export const BLUEPRINTS = [
+  {
+    id: 'castle', name: '城堡', emoji: '🏰',
+    tag: '从一顶帐篷起家，最后立起城墙和四座角塔',
+    side: [fence, hut, bench, swing, windmill],
+    stages: [
+      { name: '帐篷', items: [[tent, 1.0, 0, 0]] },
+      { name: '小屋', items: [[hut, 1.15, 0, 0], [fence, 1.0, 0, 0.95]] },
+      { name: '大宅', items: [[hut, 1.7, -0.35, 0], [hut, 1.0, 0.95, 0.35], [fence, 1.3, 0, 1.35], [lamp, 0.8, 0.9, -0.55]] },
+      { name: '城堡', items: [[castle, 1.2, 0, 0], [lamp, 0.85, 1.65, 0.95]] },
+    ],
+  },
+  {
+    id: 'treetop', name: '树屋群', emoji: '🌳',
+    tag: '一堆篝火慢慢聚起人，最后连成吊桥相通的树上village',
+    side: [bench, tent, lamp, bridge, banner],
+    stages: [
+      { name: '篝火', items: [[campfire, 1.0, 0, 0]] },
+      { name: '火堆旁', items: [[campfire, 1.1, 0, 0], [bench, 1.0, -0.85, 0.3], [bench, 1.0, 0.85, -0.2]] },
+      { name: '树屋', items: [[treehouse, 1.25, 0, 0], [campfire, 0.9, 1.05, 0.5], [bench, 0.9, -0.95, 0.4]] },
+      { name: '树屋群', items: [[treehouse, 1.6, -0.25, 0], [treehouse, 1.0, 1.5, 0.65], [bridge, 1.05, 0.3, -1.4], [banner, 1.0, -1.35, 0.95]] },
+    ],
+  },
+  {
+    id: 'lighthouse', name: '灯塔', emoji: '🗼',
+    tag: '一根旗杆立在崖边，最后是彻夜亮着的灯塔',
+    side: [banner, fence, pier, tent, tower],
+    stages: [
+      { name: '旗杆', items: [[flagpole, 1.0, 0, 0]] },
+      { name: '码头', items: [[flagpole, 1.1, -0.5, 0], [pier, 0.9, 0.75, 0.2]] },
+      { name: '瞭望塔', items: [[tower, 1.35, 0, 0], [flagpole, 0.9, 1.05, 0.6]] },
+      { name: '灯塔', items: [[lighthouse, 1.5, 0, 0], [pier, 1.1, 1.5, 0.55], [banner, 1.0, -1.35, 0.75]] },
+    ],
+  },
+  {
+    id: 'clocktower', name: '钟楼广场', emoji: '🔔',
+    tag: '一盏灯照亮拱门，最后是能听见钟声的广场',
+    side: [lamp, bench, arch, fence, tower],
+    stages: [
+      { name: '一盏灯', items: [[lamp, 1.0, 0, 0]] },
+      { name: '拱门', items: [[arch, 1.0, 0, 0], [lamp, 0.9, -0.95, 0.4]] },
+      { name: '钟楼', items: [[tower, 1.4, 0, 0], [arch, 0.95, 0, 1.35], [lamp, 0.85, 1.15, 0.5]] },
+      { name: '钟楼广场', items: [[tower, 1.75, 0, 0], [arch, 1.1, 0, 1.75], [arch, 0.95, 0, -1.7, Math.PI], [lamp, 0.9, -1.45, 0.65], [bench, 1.0, 1.35, 0.85]] },
+    ],
+  },
+  {
+    id: 'ferris', name: '摩天轮', emoji: '🎡',
+    tag: '一只气球飘起来，最后转成整座游乐园',
+    side: [seesaw, banner, swing, tent, lamp],
+    stages: [
+      { name: '气球', items: [[balloon, 1.0, 0, 0]] },
+      { name: '跷跷板', items: [[seesaw, 1.1, 0, 0], [balloon, 0.9, 0.85, -0.6]] },
+      { name: '旋转木马', items: [[carousel, 1.2, 0, 0], [balloon, 0.9, 1.35, 0.5]] },
+      { name: '摩天轮', items: [[ferris, 1.4, -0.15, 0, 0.62], [carousel, 0.9, 1.65, 0.8], [banner, 1.0, -1.45, 0.9]] },
+    ],
+  },
+  {
+    id: 'windmill', name: '风车村', emoji: '🌾',
+    tag: '一圈栅栏围出田，最后风车整天在转',
+    side: [fence, bench, lamp, hut, bridge],
+    stages: [
+      { name: '栅栏', items: [[fence, 1.2, 0, 0]] },
+      { name: '农舍', items: [[hut, 1.1, -0.3, 0], [fence, 1.2, 0.2, 1.1]] },
+      { name: '风车', items: [[windmill, 1.35, 0, 0], [hut, 0.95, 1.3, 0.6], [fence, 1.1, -0.4, 1.3]] },
+      { name: '风车村', items: [[windmill, 1.6, -0.5, -0.2], [windmill, 1.0, 1.45, 0.75], [hut, 1.05, 0.35, 1.3], [bridge, 1.0, -1.5, 1.1], [fence, 1.2, 0.9, -1.35]] },
+    ],
+  },
+  {
+    id: 'harbor', name: '港湾', emoji: '⚓',
+    tag: '一小截栈桥伸进水里，最后成了会靠船的港',
+    side: [pier, banner, fence, bench, lamp],
+    stages: [
+      { name: '栈桥', items: [[pier, 1.0, 0, 0]] },
+      { name: '旗与桥', items: [[pier, 1.15, 0.2, 0], [flagpole, 0.95, -1.0, 0.35]] },
+      { name: '瞭望港', items: [[pier, 1.2, 0.55, 0.2], [tower, 1.2, -0.85, -0.3], [banner, 0.9, 0.6, -1.2]] },
+      { name: '港湾', items: [[pier, 1.35, 0.75, 0.35], [pier, 1.0, -0.2, -1.35, 1.1], [hut, 1.15, -1.3, 0.35], [banner, 1.0, 0.85, -1.3], [lamp, 0.85, -0.35, 1.25]] },
+    ],
+  },
+  {
+    id: 'camp', name: '营地', emoji: '🏕️',
+    tag: '一堆火过了夜，最后扎成整片能住下人的营地',
+    side: [tent, campfire, bench, fence, lamp],
+    stages: [
+      { name: '篝火', items: [[campfire, 1.0, 0, 0]] },
+      { name: '第一顶帐篷', items: [[tent, 1.15, -0.65, 0.15], [campfire, 0.95, 0.75, -0.25]] },
+      { name: '营区', items: [[tent, 1.3, -0.8, 0.2], [tent, 0.95, 0.85, 0.55], [campfire, 1.0, 0.15, -0.95], [bench, 0.9, -0.15, 1.2]] },
+      { name: '营地', items: [[tent, 1.45, -1.0, 0.25], [tent, 1.05, 0.95, 0.7], [treehouse, 1.1, 0.35, -1.35], [campfire, 1.05, -0.1, 0.05], [banner, 0.95, 1.5, -0.6]] },
+    ],
+  },
+  {
+    id: 'playground', name: '秋千园', emoji: '🎠',
+    tag: '一架秋千吱呀响，最后是转不停的木马和彩旗',
+    side: [swing, seesaw, balloon, bench, lamp],
+    stages: [
+      { name: '秋千', items: [[swing, 1.1, 0, 0]] },
+      { name: '跷跷板', items: [[swing, 1.15, -0.7, 0.1], [seesaw, 1.0, 0.85, -0.3]] },
+      { name: '木马', items: [[carousel, 1.15, 0, 0], [swing, 1.0, 1.5, 0.6]] },
+      { name: '秋千园', items: [[carousel, 1.35, -0.2, 0], [swing, 1.05, 1.55, 0.7], [seesaw, 1.0, -0.35, -1.5], [banner, 0.95, 1.2, -1.15], [balloon, 0.9, -1.55, 0.85]] },
+    ],
+  },
+  {
+    id: 'stones', name: '石阵', emoji: '🗿',
+    tag: '一堆玛尼石垒起来，最后围成沉默的石阵',
+    side: [cairn, arch, lamp, fence, bench],
+    stages: [
+      { name: '石堆', items: [[cairn, 1.1, 0, 0]] },
+      { name: '石与门', items: [[cairn, 1.2, -0.55, 0.2], [arch, 0.95, 0.75, -0.25]] },
+      { name: '石径', items: [[cairn, 1.3, -0.7, 0.25], [cairn, 0.9, 0.9, 0.6], [arch, 1.05, 0.1, -1.15]] },
+      { name: '石阵', items: [[cairn, 1.4, -0.85, 0.3], [cairn, 1.0, 1.05, 0.65], [cairn, 0.85, 0.1, 1.45], [arch, 1.15, 0.15, -1.35], [lamp, 0.9, -1.4, -0.75]] },
+    ],
+  },
 ];
+
+export const BLUEPRINT_MAP = Object.fromEntries(BLUEPRINTS.map(b => [b.id, b]));
+
+/** 五座默认岛屿开局各用哪张图纸（用户没挑之前的样子，和改造前一致） */
+export const DEFAULT_BLUEPRINT = {
+  family: 'castle', friendship: 'treetop', passion: 'lighthouse',
+  honesty: 'clocktower', goofball: 'ferris',
+};
+
+const FALLBACK_BP = BLUEPRINT_MAP.castle;
+
+/** 岛屿 id + 用户的选择 → 那张图纸 */
+export function blueprintFor(islandId, chosen) {
+  return BLUEPRINT_MAP[chosen] || BLUEPRINT_MAP[DEFAULT_BLUEPRINT[islandId]] || FALLBACK_BP;
+}
 
 /** 记忆数 → 地标处在第几阶段 */
 export const STAGE_AT = [0, 3, 8, 15];
@@ -468,10 +561,10 @@ export function stageFor(n) {
  * 生成中央地标的全部阶段。四座建筑一次造好，
  * 之后只切 visible，记忆攒够了整座换掉。
  */
-export function makeLandmarkStages(islandId, rand, surfaceY) {
+export function makeLandmarkStages(islandId, chosen, rand, surfaceY) {
   const y0 = surfaceY(0, 0);
-  const line = STAGES[islandId] || STAGE_FALLBACK;
-  return line.map(items => {
+  const bp = blueprintFor(islandId, chosen);
+  return bp.stages.map(({ items }) => {
     const solid = [], glow = [], spinners = [];
     for (const [fn, sc, x, z, rot = 0] of items) {
       const b = fn(rand);
@@ -523,8 +616,8 @@ function liftSpinner(spin, sc, x, y0, z, yaw = 0) {
  * 按解锁顺序生成这座岛的建筑，返回可用 drawRange 逐个"建成"的几何。
  * solid 和 glow 是两条并行的偏移表，解锁到第 k 个建筑时一起推进。
  */
-export function makeStructures(islandId, rand, surfaceY, spots) {
-  const line = LINES[islandId] || FALLBACK;
+export function makeStructures(islandId, chosen, rand, surfaceY, spots) {
+  const line = blueprintFor(islandId, chosen).side;
   const solidParts = [], glowParts = [], spinners = [];
   const solidOff = [0], glowOff = [0];
   let sa = 0, ga = 0, units = 0;

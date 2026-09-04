@@ -60,6 +60,7 @@ export class Island {
     this.moments = [];
     this.orbs = [];
     this.baseColor = new THREE.Color(def.color);
+    this.blueprintId = def.blueprint || null;   // 这座岛选的图纸，null = 用默认那张
     this.tint = this.baseColor.clone();
     this._pulse = 0;
 
@@ -87,6 +88,119 @@ export class Island {
     this.build();
   }
 
+  /** 把一个会转的部件挂进场景：外层摆枢轴，内层每帧自转 */
+  _mountSpinner(sp) {
+    const outer = new THREE.Group();
+    outer.position.set(sp.pos[0], sp.pos[1], sp.pos[2]);
+    outer.rotation.y = sp.yaw || 0;
+    outer.visible = false;
+    const inner = new THREE.Group();
+    if (sp.solid) inner.add(new THREE.Mesh(sp.solid, this.floraMat));
+    if (sp.glow) {
+      const g = new THREE.Mesh(sp.glow, this.glowMat);
+      g.raycast = () => {};
+      inner.add(g);
+    }
+    outer.add(inner);
+    this.land.add(outer);
+    const rec = { outer, inner, axis: sp.axis, speed: sp.speed };
+    this.spins.push(rec);
+    return rec;
+  }
+
+  /**
+   * 中央地标 + 周边建筑 —— 这座岛上唯一由「图纸」决定的部分。
+   * 单独成一段，所以换图纸时只重建这些，地表、草木、记忆球都不动。
+   *
+   * 用的是独立的随机流（不是 build() 里那条），这样反复换图纸再换回来，
+   * 建筑的朝向和细节还是同一个样子，不会每次都抖一下。
+   */
+  buildBlueprint() {
+    const rand = rnd(9000 + this.index * 137);
+    const bp = this.blueprintId;
+    const struct = makeStructures(this.def.id, bp, rand, this.surfaceY, this.lots);
+
+    // 四个阶段一次造好，记忆攒够了整座换掉
+    this.stages = makeLandmarkStages(this.def.id, bp, rand, this.surfaceY).map(st => {
+      const pair = { solid: null, glow: null, spins: [] };
+      if (st.solid) {
+        pair.solid = new THREE.Mesh(st.solid, this.floraMat);
+        pair.solid.visible = false;
+        pair.solid.userData.island = this;
+        this.land.add(pair.solid);
+      }
+      if (st.glow) {
+        pair.glow = new THREE.Mesh(st.glow, this.glowMat);
+        pair.glow.visible = false;
+        pair.glow.raycast = () => {};
+        this.land.add(pair.glow);
+      }
+      for (const sp of st.spinners) pair.spins.push(this._mountSpinner(sp));
+      return pair;
+    });
+    this._stage = -1;
+
+    // 周边建筑：每 2.5 条记忆盖起一座
+    this.structSeq = struct;
+    if (struct.solidGeo) {
+      this.structures = new THREE.Mesh(struct.solidGeo, this.floraMat);
+      this.structures.geometry.setDrawRange(0, 0);
+      this.structures.userData.island = this;
+      this.land.add(this.structures);
+    }
+    if (struct.glowGeo) {
+      this.structGlow = new THREE.Mesh(struct.glowGeo, this.glowMat);
+      this.structGlow.geometry.setDrawRange(0, 0);
+      this.structGlow.raycast = () => {};
+      this.land.add(this.structGlow);
+    }
+    // 周边建筑里的转动件（比如风车），跟着它那一座一起解锁
+    this.structSpins = (struct.spinners || []).map(sp => {
+      const rec = this._mountSpinner(sp);
+      rec.unit = sp.unit;
+      return rec;
+    });
+  }
+
+  /** 拆掉当前图纸造出来的一切，几何要显式 dispose，否则换几次就吃满显存 */
+  clearBlueprint() {
+    const drop = m => {
+      if (!m) return;
+      if (m.parent) m.parent.remove(m);
+      if (m.geometry) m.geometry.dispose();
+    };
+    const dropSpin = rec => {
+      if (!rec) return;
+      for (const c of rec.inner.children) if (c.geometry) c.geometry.dispose();
+      if (rec.outer.parent) rec.outer.parent.remove(rec.outer);
+      const i = this.spins.indexOf(rec);
+      if (i >= 0) this.spins.splice(i, 1);
+    };
+    for (const pair of this.stages || []) {
+      drop(pair.solid);
+      drop(pair.glow);
+      pair.spins.forEach(dropSpin);
+    }
+    (this.structSpins || []).forEach(dropSpin);
+    drop(this.structures);
+    drop(this.structGlow);
+    this.stages = [];
+    this.structSpins = [];
+    this.structures = null;
+    this.structGlow = null;
+  }
+
+  /** 换一张图纸。岛上已有的记忆不动，只是这座岛照着新图纸重新长一遍。 */
+  setBlueprint(id) {
+    if (id === this.blueprintId) return false;
+    this.blueprintId = id;
+    this.clearBlueprint();
+    this.buildBlueprint();
+    this.refresh(this.moments);
+    this.pulse();
+    return true;
+  }
+
   build() {
     const rand = rnd(1000 + this.index * 137);
     const edge = makeEdge(rand);
@@ -95,7 +209,7 @@ export class Island {
 
     // 先给建筑挑地方，草木再绕开它们长
     const lots = scatter(rand, surfaceY, 5, 0.92, 1.15, 2.35);
-    const struct = makeStructures(this.def.id, rand, surfaceY, lots);
+    this.lots = lots;
 
     // ── 地表：顶点色只管明暗与土质，情绪色由 material.color 相乘
     this.topMat = new THREE.MeshStandardMaterial({
@@ -149,69 +263,14 @@ export class Island {
 
     // ── 亮着的部分：窗、火、灯、气球、摩天轮的吊舱
     const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+    this.glowMat = glowMat;
 
     // 会转的部件（旋转木马、摩天轮、风车叶片）单独挂一层，
     // 外层摆枢轴位置和朝向，内层每帧自转
     this.spins = [];
-    const mountSpinner = sp => {
-      const outer = new THREE.Group();
-      outer.position.set(sp.pos[0], sp.pos[1], sp.pos[2]);
-      outer.rotation.y = sp.yaw || 0;
-      outer.visible = false;
-      const inner = new THREE.Group();
-      if (sp.solid) inner.add(new THREE.Mesh(sp.solid, floraMat));
-      if (sp.glow) {
-        const g = new THREE.Mesh(sp.glow, glowMat);
-        g.raycast = () => {};
-        inner.add(g);
-      }
-      outer.add(inner);
-      this.land.add(outer);
-      const rec = { outer, inner, axis: sp.axis, speed: sp.speed };
-      this.spins.push(rec);
-      return rec;
-    };
 
-    // ── 中央地标：四个阶段一次造好，记忆攒够了整座换掉
-    this.stages = makeLandmarkStages(this.def.id, rand, surfaceY).map(st => {
-      const pair = { solid: null, glow: null, spins: [] };
-      if (st.solid) {
-        pair.solid = new THREE.Mesh(st.solid, floraMat);
-        pair.solid.visible = false;
-        pair.solid.userData.island = this;
-        this.land.add(pair.solid);
-      }
-      if (st.glow) {
-        pair.glow = new THREE.Mesh(st.glow, glowMat);
-        pair.glow.visible = false;
-        pair.glow.raycast = () => {};
-        this.land.add(pair.glow);
-      }
-      for (const sp of st.spinners) pair.spins.push(mountSpinner(sp));
-      return pair;
-    });
-    this._stage = -1;
-
-    // ── 建筑：每两条记忆盖起一座，从栅栏一路盖到城堡 / 摩天轮
-    this.structSeq = struct;
-    if (struct.solidGeo) {
-      this.structures = new THREE.Mesh(struct.solidGeo, floraMat);
-      this.structures.geometry.setDrawRange(0, 0);
-      this.structures.userData.island = this;
-      this.land.add(this.structures);
-    }
-    if (struct.glowGeo) {
-      this.structGlow = new THREE.Mesh(struct.glowGeo, glowMat);
-      this.structGlow.geometry.setDrawRange(0, 0);
-      this.structGlow.raycast = () => {};
-      this.land.add(this.structGlow);
-    }
-    // 周边建筑里的转动件（比如风车），跟着它那一座一起解锁
-    this.structSpins = (struct.spinners || []).map(sp => {
-      const rec = mountSpinner(sp);
-      rec.unit = sp.unit;
-      return rec;
-    });
+    // ── 中央地标 + 周边建筑：这两样都由图纸决定，单独成段，换图纸时整段重来
+    this.buildBlueprint();
 
     // ── 水塘
     const pondGeo = makePond(surfaceY.pond);
