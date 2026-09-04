@@ -188,6 +188,34 @@ textarea { margin-bottom: 10px; }
 .pill:hover { color: var(--ink); }
 .pill.on { color: #0b0d1a; font-weight: 600; background: currentColor; border-color: transparent; }
 .pill.on span { color: #0b0d1a; }
+.pill .pct { color: #0b0d1a; font-weight: 600; margin-left: 5px; opacity: .62; font-style: normal; }
+
+.hint-inline { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
+
+/* 情绪配比条：拖分界调比例。这条色带就是记忆球外壳待会儿的样子 */
+.emo-bar {
+  position: relative; height: 34px; margin-top: 10px;
+  border-radius: 9px; overflow: hidden; touch-action: none;
+  border: 1px solid var(--line);
+}
+.emo-seg {
+  position: absolute; top: 0; bottom: 0;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; transition: none;
+}
+.emo-seg em {
+  font-style: normal; font-size: 12px; font-weight: 600;
+  color: #0b0d1a; opacity: .8; white-space: nowrap;
+}
+.emo-grip {
+  position: absolute; top: 0; bottom: 0; width: 14px; margin-left: -7px;
+  cursor: ew-resize; z-index: 2;
+}
+.emo-grip::after {
+  content: ''; position: absolute; left: 6px; top: 6px; bottom: 6px; width: 2px;
+  background: rgba(11, 13, 26, .55); border-radius: 2px;
+}
+.emo-grip:hover::after { background: rgba(11, 13, 26, .9); }
 
 .drop {
   border: 1.5px dashed var(--line); border-radius: 14px; padding: 20px;

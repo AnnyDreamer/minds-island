@@ -62,15 +62,16 @@ export async function fileToMoment(file) {
   }
 }
 
-// 纯文字的记忆：把文字画成一张「便签」当作球面贴图
-export function textThumb(text, title, hex) {
+// 纯文字的记忆：把文字画成一张「便签」当作球面贴图。
+// 给了第二个颜色就上下分着化开 —— 混合情绪的便签本身就该是两种颜色。
+export function textThumb(text, title, hex, hex2 = hex) {
   const c = document.createElement('canvas');
   c.width = c.height = 768;
   const ctx = c.getContext('2d');
 
   const g = ctx.createLinearGradient(0, 0, 0, 768);
   g.addColorStop(0, shade(hex, 0.25));
-  g.addColorStop(1, shade(hex, -0.35));
+  g.addColorStop(1, shade(hex2, -0.35));
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 768, 768);
 

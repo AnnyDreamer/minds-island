@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { WORLD, EMOTION_MAP } from '../config.js';
+import { weightsOf } from '../emotions.js';
 import { makeEdge, makeSurface, makeTopGeometry, makeRockGeometry } from './terrain.js';
 import { makeGrowth, makeGrowthTop, makeCrags, makeMotes, makePond, scatter } from './props.js';
 import { makeStructures, makeLandmarkStages, stageFor } from './buildings.js';
@@ -424,10 +425,15 @@ export class Island {
     const mixed = this.baseColor.clone();
 
     if (n) {
+      // 每条记忆按自己的情绪权重投票：一条「六成开心四成难过」的记忆，
+      // 就往这座岛的底色里投六成黄、四成蓝。
       const acc = new THREE.Color(0, 0, 0);
+      const _c = new THREE.Color();
       moments.forEach(m => {
-        const e = EMOTION_MAP[m.emotion] || EMOTION_MAP.joy;
-        acc.add(new THREE.Color(e.color));
+        const w = weightsOf(m);
+        for (const id in w) {
+          acc.add(_c.set(EMOTION_MAP[id].color).multiplyScalar(w[id]));
+        }
       });
       acc.multiplyScalar(1 / n);
       mixed.lerp(acc, Math.min(0.62, 0.16 + n * 0.055));

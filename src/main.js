@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ISLANDS, EMOTIONS, ISLAND_MAP, EMOTION_MAP } from './config.js';
+import { ISLANDS, EMOTIONS, ISLAND_MAP } from './config.js';
 import { listMoments, addMoment, removeMoment, uid, isDegraded } from './store.js';
 import { fileToMoment, textThumb } from './media.js';
 import { createWorld } from './world/scene.js';
@@ -11,6 +11,8 @@ import { TERRAINS, terrainFor } from './world/terrains.js';
 import { getBlueprint, setBlueprint as savePref,
          getTerrain, setTerrain as saveTerrain } from './prefs.js';
 import { createOrb } from './world/memory.js';
+import { toWeights, weightsOf, normalize, dominant, parts, mixHex,
+         withAdded, withRemoved } from './emotions.js';
 
 const $ = s => document.querySelector(s);
 const world = createWorld($('#stage'));
@@ -30,9 +32,9 @@ let moments = [];
 const bridges = new Bridges(islands);
 world.scene.add(bridges.group);
 let bridgeReady = false;      // 开局already架好的那些不弹提示
-bridges.onLink = (a, b) => {
+bridges.onLink = (a, b, spec) => {
   if (!bridgeReady || playing || timeT < 0.999) return;
-  toast(`${ISLAND_MAP[a].name} 和 ${ISLAND_MAP[b].name} 之间架起了桥`);
+  toast(`${spec.emoji} ${ISLAND_MAP[a].name} 和 ${ISLAND_MAP[b].name} 之间通了${spec.name}`);
 };
 
 // ── 相机漫游 ───────────────────────────────────────────
@@ -183,7 +185,7 @@ function renderAll() {
 function paintHUD() {
   const nb = bridges.recount();
   $('#stat').textContent =
-    `${moments.length} 个瞬间 · ${ISLANDS.length} 座岛屿` + (nb ? ` · ${nb} 座桥` : '');
+    `${moments.length} 个瞬间 · ${ISLANDS.length} 座岛屿` + (nb ? ` · ${nb} 条路` : '');
   $('#hud-islands').innerHTML = ISLANDS.map(d => {
     const n = moments.filter(m => m.islandId === d.id).length;
     return `<button class="isl" data-id="${d.id}" style="color:${d.color}">
@@ -312,22 +314,105 @@ function toast(msg) {
 }
 
 // ── 新增瞬间 ───────────────────────────────────────────
-let form = { islandId: ISLANDS[0].id, emotion: 'joy', file: null };
+let form = { islandId: ISLANDS[0].id, emotions: { joy: 1 }, file: null };
 
 function buildPills() {
   $('#pick-island').innerHTML = ISLANDS.map(d =>
     `<button class="pill" data-v="${d.id}" style="color:${d.color}"><span>${d.emoji} ${d.name}</span></button>`).join('');
   $('#pick-emotion').innerHTML = EMOTIONS.map(e =>
-    `<button class="pill" data-v="${e.id}" style="color:${e.color}"><span>${e.name}</span></button>`).join('');
+    `<button class="pill" data-v="${e.id}" style="color:${e.color}"><span>${e.name}</span><b class="pct"></b></button>`).join('');
 
   bindPills('#pick-island', v => form.islandId = v, () => form.islandId);
-  bindPills('#pick-emotion', v => form.emotion = v, () => form.emotion);
+
+  // 情绪是可以叠加的：再点一下就把这种情绪也掺进来，点已选中的取消掉
+  $('#pick-emotion').querySelectorAll('.pill').forEach(p => {
+    p.onclick = () => {
+      const id = p.dataset.v;
+      form.emotions = form.emotions[id] ? withRemoved(form.emotions, id) : withAdded(form.emotions, id);
+      paintEmotions();
+    };
+  });
+  bindWeightDrag();
+  paintEmotions();
 }
 function bindPills(sel, set, get) {
   const root = $(sel);
   const sync = () => root.querySelectorAll('.pill').forEach(p => p.classList.toggle('on', p.dataset.v === get()));
   root.querySelectorAll('.pill').forEach(p => { p.onclick = () => { set(p.dataset.v); sync(); }; });
   sync();
+}
+
+// ── 情绪配比 ───────────────────────────────────────────
+// 选中两种以上情绪时，下面出现一条按权重分段的色条，拖动分界就能调比例。
+// 这条色条画出来的就是记忆球外壳待会儿的样子。
+const EMO_MIN = 0.08;   // 一段最窄留这么多，不然手柄会叠在一起抓不住
+
+function paintEmotions() {
+  const w = form.emotions;
+  const ps = parts(w);
+
+  $('#pick-emotion').querySelectorAll('.pill').forEach(p => {
+    const v = w[p.dataset.v];
+    p.classList.toggle('on', !!v);
+    p.querySelector('.pct').textContent = v && ps.length > 1 ? `${Math.round(v * 100)}%` : '';
+  });
+
+  const bar = $('#emo-bar');
+  bar.hidden = ps.length < 2;
+  if (bar.hidden) { bar.innerHTML = ''; return; }
+
+  let cum = 0;
+  bar.innerHTML = ps.map((p, i) => {
+    const left = cum * 100;
+    cum += p.weight;
+    const seg = `<i class="emo-seg" style="left:${left}%;width:${p.weight * 100}%;background:${p.color}">` +
+                `<em>${p.name}</em></i>`;
+    // 最后一段右边就是色条尽头，没有可拖的分界
+    const grip = i < ps.length - 1
+      ? `<b class="emo-grip" style="left:${cum * 100}%" data-i="${i}"></b>` : '';
+    return seg + grip;
+  }).join('');
+}
+
+function bindWeightDrag() {
+  const bar = $('#emo-bar');
+  let drag = null;
+
+  bar.addEventListener('pointerdown', e => {
+    const grip = e.target.closest('.emo-grip');
+    if (!grip) return;
+    drag = { i: +grip.dataset.i, ids: parts(form.emotions).map(p => p.id) };
+    bar.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+
+  bar.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const r = bar.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+
+    // 用「累计边界」来算：拖的是第 i 条分界，只改它两边那两段，
+    // 其余段的宽度一点都不动 —— 直接改权重的话会牵连所有段。
+    const w = form.emotions, ids = drag.ids;
+    const cum = [];
+    let acc = 0;
+    for (const id of ids) { acc += w[id]; cum.push(acc); }
+
+    const lo = (drag.i > 0 ? cum[drag.i - 1] : 0) + EMO_MIN;
+    const hi = cum[drag.i + 1] - EMO_MIN;
+    if (lo > hi) return;
+    cum[drag.i] = Math.min(hi, Math.max(lo, x));
+
+    const next = {};
+    let prev = 0;
+    ids.forEach((id, k) => { next[id] = cum[k] - prev; prev = cum[k]; });
+    form.emotions = normalize(next);
+    paintEmotions();
+  });
+
+  const end = e => { if (drag) { bar.releasePointerCapture(e.pointerId); drag = null; } };
+  bar.addEventListener('pointerup', end);
+  bar.addEventListener('pointercancel', end);
 }
 
 $('#btn-add').onclick = () => {
@@ -370,11 +455,13 @@ $('#btn-save').onclick = async () => {
   const text = $('#in-text').value.trim();
   if (!title && !text && !form.file) return toast('至少写点什么，或放一张图');
 
-  const em = EMOTION_MAP[form.emotion];
+  const w = normalize(form.emotions);
+  const ps = parts(w);
   const m = {
     id: uid(),
     islandId: form.islandId,
-    emotion: form.emotion,
+    emotions: w,
+    emotion: dominant(w),   // 主情绪单独存一份，只读 emotion 的老代码照常能跑
     title: title || '无题的一刻',
     text,
     date: $('#in-date').value || new Date().toISOString().slice(0, 10),
@@ -382,7 +469,8 @@ $('#btn-save').onclick = async () => {
     kind: form.file ? form.file.kind : 'text',
     mime: form.file ? form.file.mime : '',
     blob: form.file ? form.file.blob : null,
-    thumb: form.file ? form.file.thumb : textThumb(text, title, em.color),
+    thumb: form.file ? form.file.thumb
+      : textThumb(text, title, ps[0].color, ps[ps.length - 1].color),
   };
 
   await addMoment(m);
@@ -408,6 +496,7 @@ function resetForm() {
   $('#in-title').value = '';
   $('#in-text').value = '';
   clearFile();
+  // 情绪配比故意不重置：连着记的几条往往情绪相近，省一次重调
 }
 
 // ── 查看瞬间 ───────────────────────────────────────────
@@ -418,11 +507,12 @@ function openMoment(id) {
   if (!m) return;
   viewingId = id;
 
-  const em = EMOTION_MAP[m.emotion], isl = ISLAND_MAP[m.islandId];
+  const isl = ISLAND_MAP[m.islandId], ps = parts(weightsOf(m));
   $('#v-title').textContent = m.title;
   $('#v-meta').innerHTML =
     `<span class="tag" style="color:${isl.color}">${isl.emoji} ${isl.name}</span>` +
-    `<span class="tag" style="color:${em.color}">${em.name}</span>` +
+    ps.map(p => `<span class="tag" style="color:${p.color}">${p.name}` +
+      (ps.length > 1 ? ` ${Math.round(p.weight * 100)}%` : '') + `</span>`).join('') +
     `<span class="tag" style="color:var(--muted)">${m.date}</span>`;
 
   const body = $('#v-body');
@@ -562,7 +652,7 @@ function paintCounts(asOf) {
     btn.querySelector('.ct').textContent = n ? `${n} 个瞬间` : (asOf ? '还没有故事' : d.motto);
   }
   const nb = bridges.recount();
-  const bt = nb ? ` · ${nb} 座桥` : '';
+  const bt = nb ? ` · ${nb} 条路` : '';
   $('#stat').textContent = asOf
     ? `${total} 个瞬间 · 截至 ${asOf}${bt}`
     : `${moments.length} 个瞬间 · ${ISLANDS.length} 座岛屿${bt}`;
@@ -578,7 +668,7 @@ function paintTimeline() {
   const span = r.max - r.min;
   tl.marks.innerHTML = moments.map(m => {
     const p = ((momentTime(m) - r.min) / span) * 100;
-    const c = (EMOTION_MAP[m.emotion] || EMOTION_MAP.joy).color;
+    const c = mixHex(weightsOf(m));
     return `<i style="left:${p}%;color:${c}"></i>`;
   }).join('');
   applyTime(timeT);
@@ -803,24 +893,28 @@ rec.btn.onclick = () => { if (!recording) recordPlayback(); };
 rec.stop.onclick = () => abortRec && abortRec();
 
 // ── 示例数据 ───────────────────────────────────────────
+// 第二列写成权重表：真实的瞬间很少只有一种情绪，
+// 示例数据本身就该把这件事演出来。
 const SAMPLES = [
-  ['family', 'joy', '外婆家的夏天', '院子里的葡萄架，风扇转得很慢，她给我剥了一整碗虾。', '2019-07-21'],
-  ['family', 'sadness', '搬家那天的空房间', '所有东西都搬走了，房间比记忆里小很多。', '2021-03-08'],
+  ['family', { joy: .75, sadness: .25 }, '外婆家的夏天', '院子里的葡萄架，风扇转得很慢，她给我剥了一整碗虾。', '2019-07-21'],
+  ['family', { sadness: .7, joy: .3 }, '搬家那天的空房间', '所有东西都搬走了，房间比记忆里小很多。', '2021-03-08'],
   ['friendship', 'joy', '第一次通宵聊天', '凌晨四点，我们在天台上说以后一定要住在同一个城市。', '2020-11-02'],
-  ['friendship', 'sadness', '她去了很远的地方', '送机那天没敢回头看。', '2023-09-14'],
-  ['passion', 'joy', '第一次跑完十公里', '最后两公里全靠一句「再撑一下」。', '2024-05-19'],
-  ['passion', 'fear', '上台前的三分钟', '手心全是汗，但灯亮起来的那一刻就好了。', '2024-12-01'],
-  ['honesty', 'anger', '我承认那次是我错了', '道歉比想象中难，但说出口以后整个人轻了。', '2022-06-30'],
+  ['friendship', { sadness: .65, joy: .35 }, '她去了很远的地方', '送机那天没敢回头看。', '2023-09-14'],
+  ['passion', { joy: .6, fear: .4 }, '第一次跑完十公里', '最后两公里全靠一句「再撑一下」。', '2024-05-19'],
+  ['passion', { fear: .7, joy: .3 }, '上台前的三分钟', '手心全是汗，但灯亮起来的那一刻就好了。', '2024-12-01'],
+  ['honesty', { anger: .5, sadness: .3, joy: .2 }, '我承认那次是我错了', '道歉比想象中难，但说出口以后整个人轻了。', '2022-06-30'],
   ['goofball', 'joy', '在超市笑到蹲下', '因为一包写错字的薯片，笑了整整十分钟。', '2025-01-11'],
-  ['goofball', 'disgust', '第一次吃折耳根', '我再也不要相信任何人的推荐了。', '2023-04-05'],
+  ['goofball', { disgust: .8, joy: .2 }, '第一次吃折耳根', '我再也不要相信任何人的推荐了。', '2023-04-05'],
 ];
 
 async function seedSamples() {
-  for (const [islandId, emotion, title, text, date] of SAMPLES) {
+  for (const [islandId, emo, title, text, date] of SAMPLES) {
+    const w = toWeights(emo);
+    const ps = parts(w);
     const m = {
-      id: uid(), islandId, emotion, title, text, date,
+      id: uid(), islandId, emotions: w, emotion: dominant(w), title, text, date,
       createdAt: Date.now() + Math.random(), kind: 'text', mime: '', blob: null,
-      thumb: textThumb(text, title, EMOTION_MAP[emotion].color),
+      thumb: textThumb(text, title, ps[0].color, ps[ps.length - 1].color),
     };
     await addMoment(m);
     moments.push(m);
@@ -849,14 +943,17 @@ if (import.meta.env.DEV) {
     /** 调试用：往某座岛灌 n 条记忆 */
     async seed(islandId, n, emotion = 'joy') {
       for (let i = 0; i < n; i++) {
-        const em = EMOTIONS[i % EMOTIONS.length].id;
+        const a = EMOTIONS[i % EMOTIONS.length].id;
+        const b = EMOTIONS[(i + 2) % EMOTIONS.length].id;
+        const w = toWeights(emotion === 'mix' ? { [a]: .6, [b]: .4 } : emotion);
+        const ps = parts(w);
         const m = {
-          id: uid(), islandId, emotion: emotion === 'mix' ? em : emotion,
+          id: uid(), islandId, emotions: w, emotion: dominant(w),
           title: `瞬间 ${i}`, text: `第 ${i} 个被记住的时刻`,
           date: new Date(Date.now() - (n - i) * 30 * 864e5).toISOString().slice(0, 10),
           createdAt: Date.now() + i, kind: 'text', mime: '', blob: null,
           thumb: textThumb(`第 ${i} 个被记住的时刻`, `瞬间 ${i}`,
-            EMOTION_MAP[emotion === 'mix' ? em : emotion].color),
+            ps[0].color, ps[ps.length - 1].color),
         };
         await addMoment(m);
         moments.push(m);
