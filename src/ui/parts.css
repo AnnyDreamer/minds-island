@@ -1,0 +1,35 @@
+/* 零件工作台（开发用） */
+body.wb { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.wb-top { padding: 16px 22px 12px; border-bottom: 1px solid var(--line); }
+.wb-top h1 { margin: 0; font-size: 16px; font-weight: 650; }
+.wb-top p { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+.wb-top code { background: rgba(255, 255, 255, .07); padding: 1px 5px; border-radius: 4px; }
+
+.wb-main { flex: 1; display: flex; min-height: 0; }
+.wb-list {
+  width: 190px; flex: none; overflow: auto; padding: 10px;
+  border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px;
+}
+.wb-item {
+  text-align: left; padding: 7px 10px; border-radius: 9px;
+  color: var(--muted); transition: .14s;
+}
+.wb-item:hover { background: rgba(255, 255, 255, .05); color: var(--ink); }
+.wb-item.on { background: rgba(255, 209, 102, .12); color: var(--accent); }
+.wb-item b { display: block; font-size: 13px; font-weight: 600; }
+.wb-item u { display: block; font-size: 10.5px; opacity: .6; text-decoration: none; font-family: ui-monospace, monospace; }
+.wb-count { margin: 10px 0 0; font-size: 11px; color: var(--muted); text-align: center; }
+
+.wb-stage { flex: 1; position: relative; min-width: 0; }
+.wb-stage canvas { display: block; width: 100%; height: 100%; }
+.wb-info {
+  position: absolute; left: 18px; bottom: 18px; right: 18px;
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  font-size: 12px; color: var(--muted);
+}
+.wb-info b { font-size: 14px; color: var(--ink); }
+.wb-info code { font-family: ui-monospace, monospace; opacity: .7; }
+.wb-info .tag { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.wb-info .tag.glow { color: #ffd166; border-color: rgba(255, 209, 102, .4); }
+.wb-info .tag.spin { color: #7ed957; border-color: rgba(126, 217, 87, .4); }
+.wb-info .tag.warn { color: #ff8f6b; border-color: rgba(255, 143, 107, .5); }

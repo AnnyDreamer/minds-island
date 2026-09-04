@@ -14,6 +14,12 @@ const ROOF_B = [0.28, 0.40, 0.62];
 const GLOW_WARM = [2.6, 2.0, 0.95];
 const GLOW_PINK = [2.3, 0.85, 1.5];
 const GLOW_CYAN = [0.9, 2.0, 2.4];
+const STRAW = [0.80, 0.68, 0.34];
+const LEAF = [0.36, 0.58, 0.32];
+const SNOW = [0.92, 0.94, 0.98];
+const CARROT = [0.88, 0.48, 0.20];
+const GLASS = [0.35, 0.85, 0.95];
+const ROOF_G = [0.30, 0.46, 0.34];
 
 const bag = () => ({ solid: [], glow: [], spin: null });
 const put = (b, geo, c, isGlow) =>
@@ -32,6 +38,14 @@ const cyl = (rt, rb, h, seg, x, y, z) => {
 };
 const cone = (r, h, seg, x, y, z) => {
   const g = new THREE.ConeGeometry(r, h, seg); g.translate(x, y, z); return g;
+};
+const sph = (r, seg, x, y, z) => {
+  const g = new THREE.SphereGeometry(r, seg, Math.max(3, seg >> 1)); g.translate(x, y, z); return g;
+};
+/** 半球，圆顶用 */
+const dome = (r, seg, x, y, z) => {
+  const g = new THREE.SphereGeometry(r, seg, Math.max(3, seg >> 1), 0, Math.PI * 2, 0, Math.PI / 2);
+  g.translate(x, y, z); return g;
 };
 
 // ── 小件 ────────────────────────────────────────────────
@@ -406,11 +420,202 @@ function lighthouse(rand) {
 }
 
 // ── 周边建筑线：中小件，大件留给中央地标去进化 ──────────
+// ── 新零件 ──────────────────────────────────────────────
+// 都用上面那三个原语拼，不引外部模型：合得进那条顶点流，
+// 才能继续走 drawRange 零重建的解锁机制。
+
+function well(rand) {
+  const b = bag();
+  put(b, cyl(0.26, 0.28, 0.26, 10, 0, 0.13, 0), STONE);
+  put(b, cyl(0.21, 0.21, 0.04, 10, 0, 0.27, 0), DARKSTONE);
+  for (const x of [-0.22, 0.22]) put(b, box(0.05, 0.52, 0.05, x, 0.52, 0), WOOD);
+  put(b, box(0.54, 0.05, 0.05, 0, 0.76, 0), DARKWOOD);
+  put(b, cone(0.36, 0.22, 4, 0, 0.90, 0), ROOF_R);
+  put(b, box(0.13, 0.13, 0.13, 0, 0.44, 0), DARKWOOD);
+  return b;
+}
+
+function signpost(rand) {
+  const b = bag();
+  put(b, cyl(0.035, 0.045, 0.72, 6, 0, 0.36, 0), DARKWOOD);
+  for (const [len, y, rot] of [[0.30, 0.56, 0.4], [-0.26, 0.42, -0.7], [0.24, 0.28, 1.9]]) {
+    const g = new THREE.BoxGeometry(Math.abs(len), 0.10, 0.028);
+    g.translate(len / 2, 0, 0);
+    g.rotateY(rot);
+    g.translate(0, y, 0);
+    put(b, g, WOOD);
+  }
+  return b;
+}
+
+function haystack(rand) {
+  const b = bag();
+  put(b, cyl(0.30, 0.42, 0.44, 9, 0, 0.22, 0), STRAW);
+  put(b, cone(0.34, 0.36, 9, 0, 0.61, 0), STRAW);
+  put(b, box(0.035, 0.30, 0.035, 0.02, 0.86, 0), DARKWOOD);
+  return b;
+}
+
+function boat(rand) {
+  const b = bag();
+  put(b, box(0.64, 0.16, 0.26, 0, 0.10, 0), WOOD);
+  put(b, box(0.44, 0.10, 0.20, 0.05, 0.22, 0), DARKWOOD);
+  put(b, cyl(0.022, 0.022, 0.62, 6, -0.08, 0.48, 0), DARKWOOD);
+  const sail = new THREE.BoxGeometry(0.02, 0.38, 0.30);
+  sail.translate(-0.06, 0.56, 0.14);
+  put(b, sail, CLOTH);
+  return b;
+}
+
+function cactus(rand) {
+  const b = bag();
+  put(b, cyl(0.12, 0.14, 0.78, 8, 0, 0.39, 0), LEAF);
+  for (const [x, y, h] of [[0.21, 0.50, 0.26], [-0.20, 0.36, 0.20]]) {
+    const arm = new THREE.CylinderGeometry(0.055, 0.06, 0.24, 6);
+    arm.rotateZ(Math.PI / 2);
+    arm.translate(x * 0.62, y, 0);
+    put(b, arm, LEAF);
+    put(b, cyl(0.055, 0.06, h, 6, x, y + h / 2 - 0.02, 0), LEAF);
+  }
+  return b;
+}
+
+function snowman(rand) {
+  const b = bag();
+  put(b, sph(0.22, 8, 0, 0.22, 0), SNOW);
+  put(b, sph(0.16, 8, 0, 0.53, 0), SNOW);
+  put(b, sph(0.115, 8, 0, 0.76, 0), SNOW);
+  put(b, cyl(0.10, 0.10, 0.02, 8, 0, 0.855, 0), DARKSTONE);
+  put(b, cyl(0.07, 0.07, 0.14, 8, 0, 0.93, 0), DARKSTONE);
+  const nose = new THREE.ConeGeometry(0.028, 0.13, 5);
+  nose.rotateX(Math.PI / 2);
+  nose.translate(0, 0.78, 0.13);
+  put(b, nose, CARROT);
+  for (const s of [-1, 1]) {
+    const arm = new THREE.BoxGeometry(0.24, 0.022, 0.022);
+    arm.translate(s * 0.26, 0.57, 0);
+    put(b, arm, DARKWOOD);
+  }
+  return b;
+}
+
+function gazebo(rand) {
+  const b = bag();
+  put(b, cyl(0.46, 0.50, 0.10, 6, 0, 0.05, 0), DARKSTONE);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    put(b, box(0.05, 0.56, 0.05, Math.cos(a) * 0.38, 0.38, Math.sin(a) * 0.38), WOOD);
+  }
+  put(b, cyl(0.44, 0.44, 0.05, 6, 0, 0.68, 0), DARKWOOD);
+  put(b, cone(0.56, 0.34, 6, 0, 0.87, 0), ROOF_G);
+  put(b, cyl(0.05, 0.05, 0.10, 6, 0, 1.08, 0), METAL);
+  const lamp = new THREE.BoxGeometry(0.10, 0.10, 0.10);
+  lamp.translate(0, 0.60, 0);
+  put(b, lamp, GLOW_WARM, true);
+  return b;
+}
+
+function statue(rand) {
+  const b = bag();
+  put(b, box(0.44, 0.14, 0.44, 0, 0.07, 0), DARKSTONE);
+  put(b, box(0.30, 0.36, 0.30, 0, 0.32, 0), STONE);
+  put(b, cyl(0.11, 0.15, 0.44, 8, 0, 0.72, 0), CLOTH);
+  put(b, sph(0.10, 8, 0, 1.01, 0), CLOTH);
+  const arm = new THREE.BoxGeometry(0.07, 0.32, 0.07);
+  arm.rotateZ(-0.55);
+  arm.translate(0.17, 0.88, 0);
+  put(b, arm, CLOTH);
+  return b;
+}
+
+/** 水车：轮子绕 z 轴转，所以整座是横着摆的 */
+function waterwheel(rand) {
+  const b = bag();
+  for (const z of [-0.22, 0.22]) {
+    put(b, box(0.07, 0.64, 0.07, -0.34, 0.32, z), DARKWOOD);
+    put(b, box(0.07, 0.64, 0.07, 0.34, 0.32, z), DARKWOOD);
+    put(b, box(0.82, 0.07, 0.07, 0, 0.64, z), WOOD);
+  }
+  const axle = new THREE.CylinderGeometry(0.045, 0.045, 0.52, 8);
+  axle.rotateX(Math.PI / 2);
+  axle.translate(0, 0.64, 0);
+  put(b, axle, METAL);
+
+  const sp = spins(b, 'z', 0.7, [0, 0.64, 0]);
+  const R = 0.42;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const spoke = new THREE.BoxGeometry(R, 0.05, 0.30);
+    spoke.translate(R / 2, 0, 0);
+    spoke.rotateZ(a);
+    spoke.translate(0, 0.64, 0);
+    putSpin(sp, spoke, WOOD);
+    const pad = new THREE.BoxGeometry(0.06, 0.17, 0.34);
+    pad.translate(R, 0, 0);
+    pad.rotateZ(a);
+    pad.translate(0, 0.64, 0);
+    putSpin(sp, pad, DARKWOOD);
+  }
+  return b;
+}
+
+// ── 大件：能当终极形态的 ────────────────────────────────
+
+function pagoda(rand) {
+  const b = bag();
+  put(b, cyl(0.46, 0.54, 0.16, 8, 0, 0.08, 0), DARKSTONE);
+  for (const [rt, rb, y] of [[0.38, 0.44, 0.16], [0.30, 0.35, 0.68], [0.23, 0.27, 1.20]]) {
+    put(b, cyl(rt, rb, 0.40, 8, 0, y + 0.20, 0), CLOTH);
+    put(b, cone(rb + 0.24, 0.20, 8, 0, y + 0.50, 0), ROOF_R);
+    const win = new THREE.BoxGeometry(0.10, 0.16, 0.03);
+    win.translate(0, y + 0.22, rt + 0.005);
+    put(b, win, GLOW_WARM, true);
+  }
+  put(b, cyl(0.035, 0.05, 0.30, 6, 0, 1.92, 0), METAL);
+  put(b, cone(0.09, 0.16, 6, 0, 2.12, 0), GLOW_WARM, true);
+  return b;
+}
+
+function greenhouse(rand) {
+  const b = bag();
+  put(b, box(1.04, 0.12, 0.74, 0, 0.06, 0), DARKSTONE);
+  for (const [x, z] of [[-0.48, -0.33], [0.48, -0.33], [-0.48, 0.33], [0.48, 0.33]])
+    put(b, box(0.06, 0.58, 0.06, x, 0.41, z), METAL);
+  put(b, box(0.94, 0.52, 0.64, 0, 0.38, 0), GLASS, true);
+  for (const s of [-1, 1]) {
+    const p = new THREE.BoxGeometry(1.02, 0.04, 0.44);
+    p.rotateX(s * 0.62);
+    p.translate(0, 0.79, s * 0.17);
+    put(b, p, GLASS, true);
+  }
+  put(b, box(0.04, 0.30, 0.04, 0, 0.94, 0), METAL);
+  const door = new THREE.BoxGeometry(0.20, 0.34, 0.03);
+  door.translate(0, 0.29, 0.33);
+  put(b, door, DARKWOOD);
+  return b;
+}
+
+function observatory(rand) {
+  const b = bag();
+  put(b, cyl(0.40, 0.48, 1.06, 10, 0, 0.53, 0), STONE);
+  put(b, cyl(0.51, 0.51, 0.09, 10, 0, 1.10, 0), DARKSTONE);
+  put(b, dome(0.44, 12, 0, 1.14, 0), CLOTH);
+  const slit = new THREE.BoxGeometry(0.10, 0.46, 0.46);
+  slit.translate(0, 1.30, 0.20);
+  put(b, slit, GLOW_CYAN, true);
+  const door = new THREE.BoxGeometry(0.17, 0.32, 0.03);
+  door.translate(0, 0.16, 0.42);
+  put(b, door, GLOW_WARM, true);
+  return b;
+}
+
 // ── 零件表：图鉴和图纸都从这里取件 ─────────────────────
 export const PARTS = {
   fence, bench, lamp, tent, hut, swing, seesaw, banner, bridge, windmill,
   tower, treehouse, pier, arch, campfire, flagpole, balloon, cairn,
   carousel, ferris, castle, lighthouse,
+  well, signpost, haystack, boat, cactus, snowman, gazebo, statue, waterwheel,
+  pagoda, greenhouse, observatory,
 };
 
 /**
@@ -425,7 +630,7 @@ export const BLUEPRINTS = [
   {
     id: 'castle', name: '城堡', emoji: '🏰',
     tag: '从一顶帐篷起家，最后立起城墙和四座角塔',
-    side: [fence, hut, bench, swing, windmill],
+    side: [fence, hut, well, statue, windmill],
     stages: [
       { name: '帐篷', items: [[tent, 1.0, 0, 0]] },
       { name: '小屋', items: [[hut, 1.15, 0, 0], [fence, 1.0, 0, 0.95]] },
@@ -447,7 +652,7 @@ export const BLUEPRINTS = [
   {
     id: 'lighthouse', name: '灯塔', emoji: '🗼',
     tag: '一根旗杆立在崖边，最后是彻夜亮着的灯塔',
-    side: [banner, fence, pier, tent, tower],
+    side: [banner, boat, pier, tent, gazebo],
     stages: [
       { name: '旗杆', items: [[flagpole, 1.0, 0, 0]] },
       { name: '码头', items: [[flagpole, 1.1, -0.5, 0], [pier, 0.9, 0.75, 0.2]] },
@@ -458,7 +663,7 @@ export const BLUEPRINTS = [
   {
     id: 'clocktower', name: '钟楼广场', emoji: '🔔',
     tag: '一盏灯照亮拱门，最后是能听见钟声的广场',
-    side: [lamp, bench, arch, fence, tower],
+    side: [lamp, bench, arch, statue, gazebo],
     stages: [
       { name: '一盏灯', items: [[lamp, 1.0, 0, 0]] },
       { name: '拱门', items: [[arch, 1.0, 0, 0], [lamp, 0.9, -0.95, 0.4]] },
@@ -480,7 +685,7 @@ export const BLUEPRINTS = [
   {
     id: 'windmill', name: '风车村', emoji: '🌾',
     tag: '一圈栅栏围出田，最后风车整天在转',
-    side: [fence, bench, lamp, hut, bridge],
+    side: [fence, haystack, waterwheel, hut, well],
     stages: [
       { name: '栅栏', items: [[fence, 1.2, 0, 0]] },
       { name: '农舍', items: [[hut, 1.1, -0.3, 0], [fence, 1.2, 0.2, 1.1]] },
@@ -491,7 +696,7 @@ export const BLUEPRINTS = [
   {
     id: 'harbor', name: '港湾', emoji: '⚓',
     tag: '一小截栈桥伸进水里，最后成了会靠船的港',
-    side: [pier, banner, fence, bench, lamp],
+    side: [pier, boat, banner, waterwheel, lamp],
     stages: [
       { name: '栈桥', items: [[pier, 1.0, 0, 0]] },
       { name: '旗与桥', items: [[pier, 1.15, 0.2, 0], [flagpole, 0.95, -1.0, 0.35]] },
@@ -502,7 +707,7 @@ export const BLUEPRINTS = [
   {
     id: 'camp', name: '营地', emoji: '🏕️',
     tag: '一堆火过了夜，最后扎成整片能住下人的营地',
-    side: [tent, campfire, bench, fence, lamp],
+    side: [tent, campfire, signpost, bench, well],
     stages: [
       { name: '篝火', items: [[campfire, 1.0, 0, 0]] },
       { name: '第一顶帐篷', items: [[tent, 1.15, -0.65, 0.15], [campfire, 0.95, 0.75, -0.25]] },
@@ -513,7 +718,7 @@ export const BLUEPRINTS = [
   {
     id: 'playground', name: '秋千园', emoji: '🎠',
     tag: '一架秋千吱呀响，最后是转不停的木马和彩旗',
-    side: [swing, seesaw, balloon, bench, lamp],
+    side: [swing, seesaw, balloon, gazebo, lamp],
     stages: [
       { name: '秋千', items: [[swing, 1.1, 0, 0]] },
       { name: '跷跷板', items: [[swing, 1.15, -0.7, 0.1], [seesaw, 1.0, 0.85, -0.3]] },
@@ -524,12 +729,45 @@ export const BLUEPRINTS = [
   {
     id: 'stones', name: '石阵', emoji: '🗿',
     tag: '一堆玛尼石垒起来，最后围成沉默的石阵',
-    side: [cairn, arch, lamp, fence, bench],
+    side: [cairn, arch, statue, signpost, lamp],
     stages: [
       { name: '石堆', items: [[cairn, 1.1, 0, 0]] },
       { name: '石与门', items: [[cairn, 1.2, -0.55, 0.2], [arch, 0.95, 0.75, -0.25]] },
       { name: '石径', items: [[cairn, 1.3, -0.7, 0.25], [cairn, 0.9, 0.9, 0.6], [arch, 1.05, 0.1, -1.15]] },
       { name: '石阵', items: [[cairn, 1.4, -0.85, 0.3], [cairn, 1.0, 1.05, 0.65], [cairn, 0.85, 0.1, 1.45], [arch, 1.15, 0.15, -1.35], [lamp, 0.9, -1.4, -0.75]] },
+    ],
+  },
+  {
+    id: 'pagoda', name: '塔院', emoji: '🏯',
+    tag: '一盏石灯照着小径，最后是一层层挑檐的塔',
+    side: [lamp, arch, statue, fence, bench],
+    stages: [
+      { name: '石灯', items: [[lamp, 1.05, 0, 0]] },
+      { name: '山门', items: [[arch, 1.05, 0, 0], [lamp, 0.9, -0.9, 0.4]] },
+      { name: '塔', items: [[pagoda, 0.85, 0, 0], [lamp, 0.85, 1.15, 0.5]] },
+      { name: '塔院', items: [[pagoda, 1.05, 0, 0], [arch, 1.1, 0, 1.6], [statue, 0.9, -1.35, 0.7], [lamp, 0.85, 1.3, -0.6]] },
+    ],
+  },
+  {
+    id: 'greenhouse', name: '温室园', emoji: '🪴',
+    tag: '一圈栅栏围出菜畦，最后是整夜透着光的玻璃暖房',
+    side: [fence, haystack, well, bench, signpost],
+    stages: [
+      { name: '菜畦', items: [[fence, 1.25, 0, 0]] },
+      { name: '水井', items: [[well, 1.0, 0, 0], [fence, 1.15, 0.1, 1.05]] },
+      { name: '暖房', items: [[greenhouse, 1.1, 0, 0], [well, 0.85, 1.3, 0.55]] },
+      { name: '温室园', items: [[greenhouse, 1.3, -0.15, 0], [well, 0.9, 1.45, 0.6], [haystack, 0.95, 0.2, -1.4], [fence, 1.15, -1.4, 0.9]] },
+    ],
+  },
+  {
+    id: 'observatory', name: '天文台', emoji: '🔭',
+    tag: '一根旗杆指着夜空，最后是能推开圆顶看星星的台',
+    side: [lamp, signpost, statue, fence, tower],
+    stages: [
+      { name: '旗杆', items: [[flagpole, 1.0, 0, 0]] },
+      { name: '观星石', items: [[cairn, 1.15, 0, 0], [flagpole, 0.95, -0.95, 0.35]] },
+      { name: '瞭望塔', items: [[tower, 1.3, 0, 0], [cairn, 0.9, 1.2, 0.55]] },
+      { name: '天文台', items: [[observatory, 1.35, 0, 0], [arch, 1.0, 0, 1.7], [lamp, 0.9, -1.45, 0.7], [statue, 0.85, 1.4, -0.75]] },
     ],
   },
 ];
@@ -591,7 +829,7 @@ export function makeLandmarkStages(islandId, chosen, rand, surfaceY) {
  * 会转的部件要绕自己的枢轴转，所以把几何平移到以枢轴为原点，
  * 枢轴本身的位置交给外层 Group 去摆。
  */
-function liftSpinner(spin, sc, x, y0, z, yaw = 0) {
+export function liftSpinner(spin, sc, x, y0, z, yaw = 0) {
   const [px, py, pz] = spin.pivot;
   const lift = parts => {
     const g = mergeGeometries(parts);
