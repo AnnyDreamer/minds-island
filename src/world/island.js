@@ -1,0 +1,494 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { WORLD, EMOTION_MAP } from '../config.js';
+import { makeEdge, makeSurface, makeTopGeometry, makeRockGeometry } from './terrain.js';
+import { makeGrowth, makeGrowthTop, makeCrags, makeFireflies, makePond, scatter } from './props.js';
+import { makeStructures, makeLandmarkStages, stageFor } from './buildings.js';
+
+const _tmp = new THREE.Vector3();
+
+// 地表的草地基色。情绪色往这上面染，而不是直接替换，
+// 否则暖色系的岛整块看起来像沙地。
+const GROUND = new THREE.Color('#86a267');
+
+/**
+ * 岩体材质：自发光按高度衰减。
+ * 不这么做的话记忆一多，整个倒锥都会亮起来，像个蛋筒。
+ */
+function rockMaterial() {
+  const mat = new THREE.MeshStandardMaterial({
+    color: '#655d7d', vertexColors: true,
+    roughness: 0.96, metalness: 0.02, flatShading: true,
+    emissive: '#000000', emissiveIntensity: 0,
+  });
+  mat.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vGlowFade;')
+      .replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvGlowFade = smoothstep(-2.6, 0.15, position.y);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vGlowFade;')
+      .replace('#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vGlowFade * vGlowFade;');
+  };
+  return mat;
+}
+
+/** 第 i 颗记忆球落在第几圈、圈里第几格（外圈容量更大） */
+function ringSlot(i) {
+  const per = WORLD.orbPerRing || 8;
+  const grow = WORLD.orbRingGrow || 0;
+  let ring = 0, base = 0;
+  while (ring < 64) {
+    const cap = Math.max(1, per + ring * grow);
+    if (i < base + cap) return { ring, slot: i - base, cap };
+    base += cap;
+    ring++;
+  }
+  return { ring: 63, slot: 0, cap: 1 };
+}
+
+function rnd(seed) {
+  let s = seed;
+  return () => (s = (s * 9301 + 49297) % 233280) / 233280;
+}
+
+export class Island {
+  constructor(def, index, total) {
+    this.def = def;
+    this.index = index;
+    this.moments = [];
+    this.orbs = [];
+    this.baseColor = new THREE.Color(def.color);
+    this.tint = this.baseColor.clone();
+    this._pulse = 0;
+
+    const a = (index / total) * Math.PI * 2 - Math.PI / 2;
+    this.angle = a;
+    this.home = new THREE.Vector3(
+      Math.cos(a) * WORLD.ringRadius,
+      Math.sin(index * 2.1) * 2.6,
+      Math.sin(a) * WORLD.ringRadius
+    );
+    this.phase = index * 1.37;
+
+    this.group = new THREE.Group();
+    this.group.position.copy(this.home);
+    this.group.rotation.y = -a;
+    this.group.userData.island = this;
+
+    // 岛屿本体单独一层：记忆越多，这一层整体长大
+    this.land = new THREE.Group();
+    this.land.userData.island = this;
+    this.group.add(this.land);
+    this.landTarget = 1;
+    this.dimTarget = 1;      // 专注某座岛时，其余的缩走
+
+    this.build();
+  }
+
+  build() {
+    const rand = rnd(1000 + this.index * 137);
+    const edge = makeEdge(rand);
+    const surfaceY = makeSurface(rand);
+    this.surfaceY = surfaceY;
+
+    // 先给建筑挑地方，草木再绕开它们长
+    const lots = scatter(rand, surfaceY, 5, 0.92, 1.15, 2.35);
+    const struct = makeStructures(this.def.id, rand, surfaceY, lots);
+
+    // ── 地表：顶点色只管明暗与土质，情绪色由 material.color 相乘
+    this.topMat = new THREE.MeshStandardMaterial({
+      color: GROUND.clone().lerp(this.baseColor, 0.52), vertexColors: true,
+      roughness: 0.84, metalness: 0.03, flatShading: true,
+      emissive: this.baseColor.clone(), emissiveIntensity: 0.05,
+    });
+    this.top = new THREE.Mesh(makeTopGeometry(edge, surfaceY).toNonIndexed(), this.topMat);
+    this.land.add(this.top);
+
+    // ── 草和花：和地表同材质，但按记忆数逐件长出来
+    const gt = makeGrowthTop(rand, surfaceY, lots);
+    this.growthTop = new THREE.Mesh(gt.geo, this.topMat);
+    this.growthTopSeq = gt;
+    this.growthTop.geometry.setDrawRange(0, 0);
+    this.land.add(this.growthTop);
+
+    // ── 岩体 + 崖壁碎石
+    this.rock = new THREE.Mesh(
+      mergeGeometries([
+        makeRockGeometry(edge, rand).toNonIndexed(),
+        makeCrags(rand, edge),
+      ]),
+      rockMaterial()
+    );
+    this.land.add(this.rock);
+
+    const floraMat = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true,
+    });
+    this.floraMat = floraMat;
+
+    // ── 树、石、藤蔓：记忆越多，长出来的越多
+    const gr = makeGrowth(rand, surfaceY, edge, lots);
+    this.growth = new THREE.Mesh(gr.geo, floraMat);
+    this.growthSeq = gr;
+    this.growth.geometry.setDrawRange(0, 0);
+    this.land.add(this.growth);
+
+    // ── 萤火虫：记忆攒够了才亮起来
+    const ff = makeFireflies(rand, surfaceY);
+    this.fireflies = new THREE.Points(ff.geo, new THREE.PointsMaterial({
+      color: this.baseColor.clone(), size: 0.13, sizeAttenuation: true,
+      transparent: true, opacity: 0, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
+    this.fireflies.geometry.setDrawRange(0, 0);
+    this.fireflyCount = ff.count;
+    this.fireflies.raycast = () => {};
+    this.land.add(this.fireflies);
+
+    // ── 亮着的部分：窗、火、灯、气球、摩天轮的吊舱
+    const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+
+    // 会转的部件（旋转木马、摩天轮、风车叶片）单独挂一层，
+    // 外层摆枢轴位置和朝向，内层每帧自转
+    this.spins = [];
+    const mountSpinner = sp => {
+      const outer = new THREE.Group();
+      outer.position.set(sp.pos[0], sp.pos[1], sp.pos[2]);
+      outer.rotation.y = sp.yaw || 0;
+      outer.visible = false;
+      const inner = new THREE.Group();
+      if (sp.solid) inner.add(new THREE.Mesh(sp.solid, floraMat));
+      if (sp.glow) {
+        const g = new THREE.Mesh(sp.glow, glowMat);
+        g.raycast = () => {};
+        inner.add(g);
+      }
+      outer.add(inner);
+      this.land.add(outer);
+      const rec = { outer, inner, axis: sp.axis, speed: sp.speed };
+      this.spins.push(rec);
+      return rec;
+    };
+
+    // ── 中央地标：四个阶段一次造好，记忆攒够了整座换掉
+    this.stages = makeLandmarkStages(this.def.id, rand, surfaceY).map(st => {
+      const pair = { solid: null, glow: null, spins: [] };
+      if (st.solid) {
+        pair.solid = new THREE.Mesh(st.solid, floraMat);
+        pair.solid.visible = false;
+        pair.solid.userData.island = this;
+        this.land.add(pair.solid);
+      }
+      if (st.glow) {
+        pair.glow = new THREE.Mesh(st.glow, glowMat);
+        pair.glow.visible = false;
+        pair.glow.raycast = () => {};
+        this.land.add(pair.glow);
+      }
+      for (const sp of st.spinners) pair.spins.push(mountSpinner(sp));
+      return pair;
+    });
+    this._stage = -1;
+
+    // ── 建筑：每两条记忆盖起一座，从栅栏一路盖到城堡 / 摩天轮
+    this.structSeq = struct;
+    if (struct.solidGeo) {
+      this.structures = new THREE.Mesh(struct.solidGeo, floraMat);
+      this.structures.geometry.setDrawRange(0, 0);
+      this.structures.userData.island = this;
+      this.land.add(this.structures);
+    }
+    if (struct.glowGeo) {
+      this.structGlow = new THREE.Mesh(struct.glowGeo, glowMat);
+      this.structGlow.geometry.setDrawRange(0, 0);
+      this.structGlow.raycast = () => {};
+      this.land.add(this.structGlow);
+    }
+    // 周边建筑里的转动件（比如风车），跟着它那一座一起解锁
+    this.structSpins = (struct.spinners || []).map(sp => {
+      const rec = mountSpinner(sp);
+      rec.unit = sp.unit;
+      return rec;
+    });
+
+    // ── 水塘
+    const pondGeo = makePond(surfaceY.pond);
+    if (pondGeo) {
+      this.pond = new THREE.Mesh(pondGeo, new THREE.MeshStandardMaterial({
+        color: this.baseColor.clone().multiplyScalar(0.42),
+        roughness: 0.12, metalness: 0.25,
+        transparent: true, opacity: 0.86,
+        emissive: this.baseColor.clone(), emissiveIntensity: 0.12,
+      }));
+      this.land.add(this.pond);
+    }
+
+    this.haloMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uColor: { value: this.baseColor.clone() },
+        uStrength: { value: 0.0 },
+      },
+      vertexShader: `
+        varying float vR;
+        varying float vAng;
+        varying float vFacing;
+        void main(){
+          vR = length(position.xy);
+          vAng = atan(position.y, position.x);
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          // 圆盘法线（局部 +Z，转到世界）与视线的夹角：平视时该淡下去
+          vec3 nrm = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
+          vFacing = abs(dot(nrm, normalize(cameraPosition - wp.xyz)));
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor; uniform float uStrength;
+        varying float vR;
+        varying float vAng;
+        varying float vFacing;
+        void main(){
+          // 跟着海岸线起伏，别是一个完美的圆
+          float wob = 1.0 + 0.075 * sin(vAng * 3.0) + 0.045 * sin(vAng * 5.0);
+          float inner = 3.36 * wob, outer = 4.55 * wob;
+          float a = 1.0 - smoothstep(inner, outer, vR);   // 向外化开
+          a *= smoothstep(inner - 0.30, inner, vR);        // 内侧也 softer，不留硬边
+          a *= smoothstep(0.10, 0.60, vFacing);            // 平视时几乎看不到，不再是一条亮边
+          gl_FragColor = vec4(uColor, a * a * uStrength);
+        }
+      `,
+    });
+    this.halo = new THREE.Mesh(new THREE.RingGeometry(3.0, 4.6, 80), this.haloMat);
+    this.halo.rotation.x = -Math.PI / 2;
+    this.halo.position.y = 0.30;
+    this.land.add(this.halo);
+
+    this.label = makeLabel(this.def);
+    this.label.position.y = 3.7;
+    this.group.add(this.label);
+
+    for (const m of [this.rock, this.top, this.growth, this.growthTop]) {
+      m.userData.island = this;
+    }
+  }
+
+  attach(orb, momentIndex) {
+    // 排成贴着岛缘的扁平环带：外圈周长更长就多放几颗，
+    // 高度只轻微错开。堆得高会把岛裹成一团球云。
+    const { ring, slot, cap } = ringSlot(momentIndex);
+    orb.userData.orbit = {
+      radius: WORLD.orbRingRadius + ring * WORLD.orbRingStep,
+      speed: 0.125 + ring * 0.016,
+      offset: (slot / cap) * Math.PI * 2 + ring * 0.4,
+      y: 0.95 + ring * 0.22 + Math.sin(momentIndex * 2.3) * 0.12,
+      bob: 0.08 + (momentIndex % 3) * 0.03,
+      born: performance.now() / 1000,
+    };
+    this.group.add(orb);
+    this.orbs.push(orb);
+  }
+
+  clearOrbs() {
+    for (const o of this.orbs) {
+      this.group.remove(o);
+      o.traverse(n => {
+        if (n.geometry) n.geometry.dispose();
+        if (n.material) { if (n.material.map) n.material.map.dispose(); n.material.dispose(); }
+      });
+    }
+    this.orbs = [];
+  }
+
+  /** 把这座岛所有记忆的情绪色混成「一抹色彩」，染到岛上 */
+  refresh(moments) {
+    this.moments = moments;
+    const n = moments.length;
+    const mixed = this.baseColor.clone();
+
+    if (n) {
+      const acc = new THREE.Color(0, 0, 0);
+      moments.forEach(m => {
+        const e = EMOTION_MAP[m.emotion] || EMOTION_MAP.joy;
+        acc.add(new THREE.Color(e.color));
+      });
+      acc.multiplyScalar(1 / n);
+      mixed.lerp(acc, Math.min(0.62, 0.16 + n * 0.055));
+    }
+    this.tint = mixed;
+
+    this.topMat.color.copy(GROUND).lerp(mixed, 0.52);
+    this.topMat.emissive.copy(mixed);
+    this.topMat.emissiveIntensity = n ? Math.min(0.13, 0.03 + n * 0.013) : 0.025;
+
+    // 记忆供能：岛上长出多少草木，由记忆数决定
+    const grow = (mesh, seq, base, per) => {
+      const k = Math.max(0, Math.min(seq.units, Math.round(base + n * per)));
+      mesh.geometry.setDrawRange(0, seq.offsets[k]);
+    };
+    grow(this.growth, this.growthSeq, 3, 1.5);
+    grow(this.growthTop, this.growthTopSeq, 16, 5.5);
+
+    // 记忆越多，整座岛越大（update 里平滑长过去）
+    this.landTarget = 1 + Math.min(0.85, n * 0.046);
+
+    // 中央地标进化到第几代
+    const st = stageFor(n);
+    if (st !== this._stage) {
+      this.stages.forEach((pair, i) => {
+        const on = i === st;
+        if (pair.solid) pair.solid.visible = on;
+        if (pair.glow) pair.glow.visible = on;
+        for (const sp of pair.spins) sp.outer.visible = on;
+      });
+      this._stage = st;
+    }
+
+    // 周边建筑：慢慢盖起来
+    const built = Math.max(0, Math.min(this.structSeq.units, Math.floor(n * 0.4)));
+    if (this.structures) this.structures.geometry.setDrawRange(0, this.structSeq.solidOff[built]);
+    if (this.structGlow) this.structGlow.geometry.setDrawRange(0, this.structSeq.glowOff[built]);
+    for (const sp of this.structSpins) sp.outer.visible = sp.unit < built;
+
+    const flies = Math.max(0, Math.min(this.fireflyCount, Math.round((n - 3) * 7)));
+    this.fireflies.geometry.setDrawRange(0, flies);
+    // 球多了就整体缩小，不然岛会被裹住
+    this._orbScale = n > 12 ? Math.max(0.60, 1 - (n - 12) * 0.017) : 1;
+    this.fireflies.material.color.copy(mixed).lerp(new THREE.Color('#ffffff'), 0.35);
+
+    this.rock.material.emissive.copy(mixed);
+    this.rock.material.emissiveIntensity = n ? Math.min(0.07, n * 0.008) : 0;
+
+    if (this.pond) {
+      this.pond.material.color.copy(mixed).multiplyScalar(0.42);
+      this.pond.material.emissive.copy(mixed);
+    }
+
+    this.haloMat.uniforms.uColor.value.copy(mixed);
+    this._haloBase = n ? Math.min(0.22, 0.07 + n * 0.018) : 0;
+    this.haloMat.uniforms.uStrength.value = this._haloBase;
+
+    // 拖时间轴时 refresh 会被高频调用，标签纹理只在数字真的变了才重画
+    if (this._labelN !== n) {
+      this._labelN = n;
+      this.label.material.map.dispose();
+      this.label.material.map = makeLabelTexture(this.def, n);
+      this.label.material.needsUpdate = true;
+    }
+  }
+
+  pulse() { this._pulse = 1.0; }
+
+  /** 专注模式下让路：整组缩到看不见 */
+  setDim(on) { this.dimTarget = on ? 0.001 : 1; }
+
+  update(t, dt, camera) {
+    const d = this.group.scale.x + (this.dimTarget - this.group.scale.x) * Math.min(1, dt * 4.5);
+    this.group.scale.setScalar(d);
+    this.group.visible = d > 0.02;
+    if (!this.group.visible) return;
+
+    this.group.position.y = this.home.y + Math.sin(t * 0.45 + this.phase) * 0.55;
+    this.group.rotation.y = -this.angle + Math.sin(t * 0.12 + this.phase) * 0.05;
+
+    // 竖屏视野窄，标签按原尺寸会占掉半个屏幕
+    if (camera) {
+      const lk = camera.aspect < 0.8 ? 0.66 : camera.aspect < 1.15 ? 0.84 : 1;
+      this.label.scale.set(5.4 * lk, 1.35 * lk, 1);
+    }
+
+    // 岛屿长大：不突变，慢慢撑开
+    const S = this.land.scale.x + (this.landTarget - this.land.scale.x) * Math.min(1, dt * 1.8);
+    this.land.scale.setScalar(S);
+    this.label.position.y = 3.7 * S;
+    // 旋转木马转起来，摩天轮转起来，风车也转起来
+    for (const sp of this.spins) {
+      if (sp.outer.visible) sp.inner.rotation[sp.axis] += dt * sp.speed;
+    }
+
+    if (this.fireflies.geometry.drawRange.count > 0) {
+      this.fireflies.material.opacity = 0.45 + Math.sin(t * 1.6 + this.phase) * 0.22;
+      this.fireflies.position.y = Math.sin(t * 0.55 + this.phase) * 0.16;
+      this.fireflies.rotation.y = t * 0.045;
+    }
+
+    // 新记忆落地时，地表光环荡开一圈
+    if (this._pulse > 0) {
+      this._pulse = Math.max(0, this._pulse - dt * 0.85);
+      const k = this._pulse * this._pulse;
+      this.halo.scale.setScalar(1 + k * 0.22);
+      this.haloMat.uniforms.uStrength.value = this._haloBase + k * 0.42;
+    }
+
+    for (const o of this.orbs) {
+      const ob = o.userData.orbit;
+      const a = t * ob.speed + ob.offset;
+      o.position.set(
+        Math.cos(a) * ob.radius * S,
+        (ob.y + Math.sin(t * 0.9 + ob.offset) * ob.bob) * S,
+        Math.sin(a) * ob.radius * S
+      );
+      const sk = this._orbScale || 1;
+      const age = performance.now() / 1000 - ob.born;
+      if (age < 1.6) {
+        const k = 1 - Math.pow(1 - Math.min(1, age / 1.6), 3);
+        o.position.y += (14 * S - ob.y * S) * (1 - k);
+        o.scale.setScalar((0.2 + 0.8 * k) * sk);
+      } else if (Math.abs(o.scale.x - sk) > 1e-3) {
+        o.scale.setScalar(sk);
+      }
+      // 记忆球的画面只画在正面，让它始终转向观察者
+      if (camera) o.lookAt(camera.getWorldPosition(_tmp));
+    }
+  }
+}
+
+// ── 标签 ────────────────────────────────────────────────
+function makeLabelTexture(def, count) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 512, 128);
+
+  const label = count ? `${def.emoji} ${def.name} · ${count}` : `${def.emoji} ${def.name}`;
+  ctx.font = '600 44px system-ui, -apple-system, "PingFang SC", sans-serif';
+  const w = ctx.measureText(label).width + 54;
+
+  roundRect(ctx, (512 - w) / 2, 32, w, 64, 32);
+  ctx.fillStyle = 'rgba(6,8,20,.86)';
+  ctx.fill();
+  ctx.strokeStyle = def.color + 'cc';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  ctx.fillText(label, 256, 65);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeLabel(def) {
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: makeLabelTexture(def, 0), transparent: true, depthWrite: false, depthTest: false,
+  }));
+  sprite.scale.set(5.4, 1.35, 1);
+  sprite.renderOrder = 10;
+  return sprite;
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}

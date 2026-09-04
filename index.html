@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>心灵岛屿 · Mind Islands</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏝️</text></svg>" />
+  <link rel="stylesheet" href="/src/ui/styles.css" />
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <!-- 载入遮罩 -->
+  <div id="boot"><div class="boot-inner"><div class="boot-ring"></div><p>正在构建你的心灵世界…</p></div></div>
+
+  <!-- 顶部 -->
+  <header id="hud-top">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <div>
+        <h1>心灵岛屿</h1>
+        <p id="stat">0 个瞬间 · 5 座岛屿</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="btn-reset" class="ghost" title="回到全景">全景</button>
+      <button id="btn-sample" class="ghost" title="载入示例数据">示例</button>
+    </div>
+  </header>
+
+  <!-- 左侧岛屿列表 -->
+  <aside id="hud-islands"></aside>
+
+  <!-- 底部提示 -->
+  <div id="hint">拖拽旋转 · 滚轮缩放 · 点击岛屿单独查看 · 点击记忆球打开</div>
+
+  <!-- 时间轴：回放整座心灵世界的生长 -->
+  <div id="timeline" hidden>
+    <button id="tl-play" aria-label="回放">▶</button>
+    <button id="tl-rec" aria-label="把回放录成视频" title="录成视频">●</button>
+    <div id="tl-track" role="slider" aria-label="时间" tabindex="0">
+      <div id="tl-marks"></div>
+      <div id="tl-fill"></div>
+      <div id="tl-knob"></div>
+    </div>
+    <div id="tl-date">—</div>
+    <button id="tl-now">现在</button>
+  </div>
+
+  <!-- 新增按钮 -->
+  <button id="btn-add"><span class="ico">＋</span><span class="lbl">记下这一刻</span></button>
+
+  <!-- 上传面板 -->
+  <div id="modal-add" class="modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>记下这一刻</h2>
+        <button class="close" data-close>×</button>
+      </div>
+
+      <div class="field">
+        <label>它属于哪座岛？</label>
+        <div id="pick-island" class="pills"></div>
+      </div>
+
+      <div class="field">
+        <label>当时是什么情绪？</label>
+        <div id="pick-emotion" class="pills"></div>
+      </div>
+
+      <div class="field">
+        <label>标题</label>
+        <input id="in-title" type="text" maxlength="40" placeholder="例如：她第一次学会骑车" />
+      </div>
+
+      <div class="field">
+        <label>日期</label>
+        <input id="in-date" type="date" />
+      </div>
+
+      <div class="field">
+        <label>内容 —— 一段话，或一张图 / 一段视频</label>
+        <textarea id="in-text" rows="3" placeholder="写下当时的感觉…"></textarea>
+        <div id="drop" class="drop">
+          <input id="in-file" type="file" accept="image/*,video/*" hidden />
+          <div class="drop-empty">
+            <span class="drop-icon">🖼️</span>
+            <span>点击或拖拽上传图片 / 视频（可选）</span>
+          </div>
+          <div class="drop-preview" hidden>
+            <img id="prev-img" alt="预览" />
+            <button type="button" id="btn-clear-file">移除</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="ghost" data-close>取消</button>
+        <button id="btn-save" class="primary">点亮岛屿</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 记忆详情 -->
+  <div id="modal-view" class="modal">
+    <div class="modal-card view">
+      <div class="modal-head">
+        <h2 id="v-title">标题</h2>
+        <button class="close" data-close>×</button>
+      </div>
+      <div id="v-meta" class="meta"></div>
+      <div id="v-body" class="v-body"></div>
+      <div class="modal-foot">
+        <button id="btn-delete" class="danger">删除这段记忆</button>
+        <button class="ghost" data-close>关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 录制中 -->
+  <div id="rec-overlay" hidden>
+    <div class="rec-card">
+      <span class="rec-dot"></span>
+      <div class="rec-body">
+        <p id="rec-label">正在录制回放…</p>
+        <div class="rec-bar"><i id="rec-fill"></i></div>
+        <p class="rec-tip">别切走这个标签页，切走会中断录制</p>
+      </div>
+      <button id="rec-stop" class="ghost">停止</button>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
