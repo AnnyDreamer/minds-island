@@ -52,7 +52,11 @@ function treeGeo(rand, x, z, surfaceY, tr = DEFAULT_TERRAIN) {
       const c = new THREE.ConeGeometry(r, lh, 6);
       c.translate(0, y + lh / 2, 0);
       const s = 0.46 + li * 0.15;
-      parts.push(tint(c.toNonIndexed(), s * 0.56 * hue * lr, s * 0.94 * lg, s * 0.42 * hue * lb));
+      let cr = s * 0.56 * hue * lr, cg = s * 0.94 * lg, cb = s * 0.42 * hue * lb;
+      if (tr.snowTop && li === 2) {          // 最顶那层压着雪
+        cr += (1.25 - cr) * 0.62; cg += (1.30 - cg) * 0.62; cb += (1.38 - cb) * 0.62;
+      }
+      parts.push(tint(c.toNonIndexed(), cr, cg, cb));
       y += lh * 0.48;
     }
   } else {
@@ -228,20 +232,30 @@ export function makeCrags(rand, edge) {
 }
 
 /** 萤火虫：记忆攒够了才会亮起来 */
-export function makeFireflies(rand, surfaceY) {
+/**
+ * 飘在岛上的那层颗粒：草原是萤火虫，雪原是雪，赤土是余烬。
+ * 会漂移的地貌（雪、余烬、浮尘）要逐点更新位置并绕回，
+ * 所以这里顺带把漂移范围一起算出来交给 Island。
+ */
+export function makeMotes(rand, surfaceY) {
   const N = 60;
   const pos = new Float32Array(N * 3);
+  let lo = Infinity, hi = -Infinity;
+  const span = R * 0.95;
   for (let i = 0; i < N; i++) {
     const th = rand() * Math.PI * 2;
-    const rad = Math.sqrt(rand()) * R * 0.95;
+    const rad = Math.sqrt(rand()) * span;
     const x = Math.cos(th) * rad, z = Math.sin(th) * rad;
+    const y = surfaceY(x, z) + 0.25 + rand() * 1.5;
     pos[i * 3] = x;
-    pos[i * 3 + 1] = surfaceY(x, z) + 0.25 + rand() * 1.5;
+    pos[i * 3 + 1] = y;
     pos[i * 3 + 2] = z;
+    if (y < lo) lo = y;
+    if (y > hi) hi = y;
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  return { geo: g, count: N };
+  return { geo: g, count: N, loY: lo, spanY: Math.max(0.4, hi - lo), radius: span };
 }
 
 export function makePond(pond) {

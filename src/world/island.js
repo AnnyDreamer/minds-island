@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { WORLD, EMOTION_MAP } from '../config.js';
 import { makeEdge, makeSurface, makeTopGeometry, makeRockGeometry } from './terrain.js';
-import { makeGrowth, makeGrowthTop, makeCrags, makeFireflies, makePond, scatter } from './props.js';
+import { makeGrowth, makeGrowthTop, makeCrags, makeMotes, makePond, scatter } from './props.js';
 import { makeStructures, makeLandmarkStages, stageFor } from './buildings.js';
 import { terrainFor } from './terrains.js';
 
@@ -162,6 +162,40 @@ export class Island {
     });
   }
 
+  /**
+   * 颗粒层每帧的动静。
+   * 不漂移的（萤火虫）沿用原来那套：整体上下浮 + 慢慢转。
+   * 会漂移的（雪往下、余烬往上、浮尘横着走）逐点挪，出了范围绕回来，
+   * 60 个点，每帧改一次 Float32Array，便宜得可以忽略。
+   */
+  driftMotes(t, dt) {
+    const m = this.terrain.motes;
+    const mat = this.motes.material;
+    mat.opacity = m.opacity[0] + Math.sin(t * 1.6 + this.phase) * m.opacity[1];
+
+    if (!m.drift) {
+      this.motes.position.y = Math.sin(t * 0.55 + this.phase) * 0.16;
+      this.motes.rotation.y = t * 0.045;
+      return;
+    }
+    // 整体左右飘一点，看起来像有风
+    this.motes.position.x = Math.sin(t * 0.7 + this.phase) * m.sway;
+
+    const p = this.motes.geometry.attributes.position.array;
+    const [dx, dy, dz] = m.drift;
+    const loY = this.moteLo, spanY = this.moteSpan;
+    const loXZ = -this.moteR, spanXZ = this.moteR * 2;
+    const wrap = (v, lo, span) => (v < lo ? v + span : v > lo + span ? v - span : v);
+
+    for (let i = 0; i < this.moteCount; i++) {
+      const j = i * 3;
+      p[j]     = wrap(p[j] + dx * dt, loXZ, spanXZ);
+      p[j + 1] = wrap(p[j + 1] + dy * dt, loY, spanY);
+      p[j + 2] = wrap(p[j + 2] + dz * dt, loXZ, spanXZ);
+    }
+    this.motes.geometry.attributes.position.needsUpdate = true;
+  }
+
   /** 拆掉当前图纸造出来的一切，几何要显式 dispose，否则换几次就吃满显存 */
   clearBlueprint() {
     const drop = m => {
@@ -228,7 +262,7 @@ export class Island {
 
     // ── 地表：顶点色只管明暗与土质，情绪色由 material.color 相乘
     this.topMat = new THREE.MeshStandardMaterial({
-      color: this.ground.clone().lerp(this.baseColor, 0.52), vertexColors: true,
+      color: this.ground.clone().lerp(this.baseColor, this.terrain.tintMix), vertexColors: true,
       roughness: 0.84, metalness: 0.03, flatShading: true,
       emissive: this.baseColor.clone(), emissiveIntensity: 0.05,
     });
@@ -264,17 +298,23 @@ export class Island {
     this.growth.geometry.setDrawRange(0, 0);
     this.land.add(this.growth);
 
-    // ── 萤火虫：记忆攒够了才亮起来
-    const ff = makeFireflies(rand, surfaceY);
-    this.fireflies = new THREE.Points(ff.geo, new THREE.PointsMaterial({
-      color: this.baseColor.clone(), size: 0.13, sizeAttenuation: true,
+    // ── 飘在岛上的颗粒：萤火虫 / 雪 / 余烬 / 浮尘 / 水汽
+    const mo = this.terrain.motes;
+    const ff = makeMotes(rand, surfaceY);
+    this.motes = new THREE.Points(ff.geo, new THREE.PointsMaterial({
+      color: mo.color ? new THREE.Color(mo.color) : this.baseColor.clone(),
+      size: mo.size, sizeAttenuation: true,
       transparent: true, opacity: 0, depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      // 雪是实心的白点，走加法混合会糊成一片光
+      blending: mo.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
     }));
-    this.fireflies.geometry.setDrawRange(0, 0);
-    this.fireflyCount = ff.count;
-    this.fireflies.raycast = () => {};
-    this.land.add(this.fireflies);
+    this.motes.geometry.setDrawRange(0, 0);
+    this.moteCount = ff.count;
+    this.moteLo = ff.loY;
+    this.moteSpan = ff.spanY;
+    this.moteR = ff.radius;
+    this.motes.raycast = () => {};
+    this.land.add(this.motes);
 
     // ── 亮着的部分：窗、火、灯、气球、摩天轮的吊舱
     const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
@@ -394,7 +434,7 @@ export class Island {
     }
     this.tint = mixed;
 
-    this.topMat.color.copy(this.ground).lerp(mixed, 0.52);
+    this.topMat.color.copy(this.ground).lerp(mixed, this.terrain.tintMix);
     this.topMat.emissive.copy(mixed);
     this.topMat.emissiveIntensity = n ? Math.min(0.13, 0.03 + n * 0.013) : 0.025;
 
@@ -427,11 +467,15 @@ export class Island {
     if (this.structGlow) this.structGlow.geometry.setDrawRange(0, this.structSeq.glowOff[built]);
     for (const sp of this.structSpins) sp.outer.visible = sp.unit < built;
 
-    const flies = Math.max(0, Math.min(this.fireflyCount, Math.round((n - 3) * 7)));
-    this.fireflies.geometry.setDrawRange(0, flies);
+    // 雪和余烬一开始就该有，不像萤火虫要等记忆攒够
+    const mo = this.terrain.motes;
+    const flies = mo.always
+      ? this.moteCount
+      : Math.max(0, Math.min(this.moteCount, Math.round((n - 3) * 7)));
+    this.motes.geometry.setDrawRange(0, flies);
     // 球多了就整体缩小，不然岛会被裹住
     this._orbScale = n > 12 ? Math.max(0.60, 1 - (n - 12) * 0.017) : 1;
-    this.fireflies.material.color.copy(mixed).lerp(new THREE.Color('#ffffff'), 0.35);
+    if (!mo.color) this.motes.material.color.copy(mixed).lerp(new THREE.Color('#ffffff'), 0.35);
 
     this.rock.material.emissive.copy(mixed);
     this.rock.material.emissiveIntensity = n ? Math.min(0.07, n * 0.008) : 0;
@@ -483,11 +527,7 @@ export class Island {
       if (sp.outer.visible) sp.inner.rotation[sp.axis] += dt * sp.speed;
     }
 
-    if (this.fireflies.geometry.drawRange.count > 0) {
-      this.fireflies.material.opacity = 0.45 + Math.sin(t * 1.6 + this.phase) * 0.22;
-      this.fireflies.position.y = Math.sin(t * 0.55 + this.phase) * 0.16;
-      this.fireflies.rotation.y = t * 0.045;
-    }
+    if (this.motes.geometry.drawRange.count > 0) this.driftMotes(t, dt);
 
     // 新记忆落地时，地表光环荡开一圈
     if (this._pulse > 0) {
