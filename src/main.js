@@ -6,6 +6,7 @@ import { createWorld } from './world/scene.js';
 import { Island } from './world/island.js';
 import { BLUEPRINTS, BLUEPRINT_MAP, STAGE_AT, blueprintFor, stageFor } from './world/buildings.js';
 import { renderGallery } from './world/gallery.js';
+import { Bridges } from './world/bridges.js';
 import { TERRAINS, terrainFor } from './world/terrains.js';
 import { getBlueprint, setBlueprint as savePref,
          getTerrain, setTerrain as saveTerrain } from './prefs.js';
@@ -24,6 +25,15 @@ ISLANDS.forEach((def, i) => {
 });
 
 let moments = [];
+
+// ── 岛与岛之间的光桥：两座岛都攒够记忆才浮现 ──────────
+const bridges = new Bridges(islands);
+world.scene.add(bridges.group);
+let bridgeReady = false;      // 开局already架好的那些不弹提示
+bridges.onLink = (a, b) => {
+  if (!bridgeReady || playing || timeT < 0.999) return;
+  toast(`${ISLAND_MAP[a].name} 和 ${ISLAND_MAP[b].name} 之间架起了桥`);
+};
 
 // ── 相机漫游 ───────────────────────────────────────────
 let fly = null;
@@ -106,6 +116,7 @@ world.onResize(() => {
 
 world.onTick((t, dt) => {
   for (const isl of islands.values()) isl.update(t, dt, world.camera);
+  bridges.update(t, dt);   // 端点贴着岛缘，所以得排在岛屿更新之后
 
   // 专注时锁住这座岛：它上下浮动，镜头跟着浮，不然绕圈会飘
   if (focusedId && !fly) {
@@ -170,7 +181,9 @@ function renderAll() {
 
 // ── HUD ────────────────────────────────────────────────
 function paintHUD() {
-  $('#stat').textContent = `${moments.length} 个瞬间 · ${ISLANDS.length} 座岛屿`;
+  const nb = bridges.recount();
+  $('#stat').textContent =
+    `${moments.length} 个瞬间 · ${ISLANDS.length} 座岛屿` + (nb ? ` · ${nb} 座桥` : '');
   $('#hud-islands').innerHTML = ISLANDS.map(d => {
     const n = moments.filter(m => m.islandId === d.id).length;
     return `<button class="isl" data-id="${d.id}" style="color:${d.color}">
@@ -548,9 +561,11 @@ function paintCounts(asOf) {
     const d = ISLAND_MAP[btn.dataset.id];
     btn.querySelector('.ct').textContent = n ? `${n} 个瞬间` : (asOf ? '还没有故事' : d.motto);
   }
+  const nb = bridges.recount();
+  const bt = nb ? ` · ${nb} 座桥` : '';
   $('#stat').textContent = asOf
-    ? `${total} 个瞬间 · 截至 ${asOf}`
-    : `${moments.length} 个瞬间 · ${ISLANDS.length} 座岛屿`;
+    ? `${total} 个瞬间 · 截至 ${asOf}${bt}`
+    : `${moments.length} 个瞬间 · ${ISLANDS.length} 座岛屿${bt}`;
 }
 
 function paintTimeline() {
@@ -871,6 +886,10 @@ if (import.meta.env.DEV) {
     const first = ISLANDS.find(d => moments.some(m => m.islandId === d.id)) || ISLANDS[0];
     enterFocus(first.id);
   }
+
+  // 开局就该架好的桥先标记掉，不然一进来弹一串「架起了桥」
+  bridges.recount();
+  bridgeReady = true;
 
   setTimeout(() => {
     if (firstRun) toast('这些是示例记忆，点开可以删掉，换成你自己的');
