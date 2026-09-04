@@ -4,6 +4,9 @@ import { listMoments, addMoment, removeMoment, uid, isDegraded } from './store.j
 import { fileToMoment, textThumb } from './media.js';
 import { createWorld } from './world/scene.js';
 import { Island } from './world/island.js';
+import { BLUEPRINTS, BLUEPRINT_MAP, STAGE_AT, blueprintFor, stageFor } from './world/buildings.js';
+import { renderGallery } from './world/gallery.js';
+import { getBlueprint, setBlueprint as savePref } from './prefs.js';
 import { createOrb } from './world/memory.js';
 
 const $ = s => document.querySelector(s);
@@ -12,7 +15,7 @@ const world = createWorld($('#stage'));
 // ── 造岛 ───────────────────────────────────────────────
 const islands = new Map();
 ISLANDS.forEach((def, i) => {
-  const isl = new Island(def, i, ISLANDS.length);
+  const isl = new Island({ ...def, blueprint: getBlueprint(def.id) }, i, ISLANDS.length);
   isl.halo.raycast = isl.label.raycast = () => {};
   world.scene.add(isl.group);
   islands.set(def.id, isl);
@@ -75,7 +78,8 @@ function enterFocus(id) {
   focusIsland(isl);
   markActive(id);
   $('#btn-reset').textContent = '退出';
-  $('#hint').textContent = '绕着它拖一圈 · 滚轮缩放 · 点击记忆球打开 · Esc 退出';
+  $('#btn-blueprint').hidden = false;
+  $('#hint').textContent = '绕着它拖一圈 · 点击记忆球打开 · 右上角「图纸」换它长成什么样 · Esc 退出';
 }
 
 function exitFocus() {
@@ -86,6 +90,7 @@ function exitFocus() {
   flyTo(o.pos, o.tgt);
   markActive(null);
   $('#btn-reset').textContent = '全景';
+  $('#btn-blueprint').hidden = true;
   $('#hint').textContent = '拖拽旋转 · 滚轮缩放 · 点击岛屿单独查看 · 点击记忆球打开';
 }
 
@@ -178,6 +183,69 @@ function paintHUD() {
 function markActive(id) {
   $('#hud-islands').querySelectorAll('.isl').forEach(b => b.classList.toggle('on', b.dataset.id === id));
 }
+
+
+// ── 图纸图鉴 ───────────────────────────────────────────
+// 挑这座岛最后要长成什么样。选中即生效，岛上立刻按当前记忆数改到对应那一阶。
+
+function bpCard(bp, n, chosenId) {
+  const st = stageFor(n);
+  const next = STAGE_AT[st + 1];
+  const steps = bp.stages.map((s, k) => `
+    <span class="bp-step${k <= st ? ' reached' : ''}${k === st ? ' now' : ''}" title="${STAGE_AT[k]} 个瞬间：${s.name}">
+      <i><img data-bp="${bp.id}" data-k="${k}" alt="" hidden></i><u>${s.name}</u>
+    </span>`).join('');
+  const now = next === undefined
+    ? `已经长到头了 —— <b>${bp.stages[st].name}</b>`
+    : `现在是<b>${bp.stages[st].name}</b> · 再 <b>${next - n}</b> 个瞬间长成${bp.stages[st + 1].name}`;
+  return `<button class="bp${bp.id === chosenId ? ' on' : ''}" data-bp="${bp.id}">
+    <span class="bp-hero"><img data-bp="${bp.id}" data-k="3" alt="" hidden><span class="ph">${bp.emoji}</span></span>
+    <span class="bp-name">${bp.emoji} ${bp.name}</span>
+    <span class="bp-tag">${bp.tag}</span>
+    <span class="bp-steps">${steps}</span>
+    <span class="bp-now">${now}</span>
+  </button>`;
+}
+
+/** 缩略图是现渲的，渲好一张就填一张 —— 面板先开，图后到 */
+function fillThumb(bpId, k, url) {
+  for (const img of $('#g-grid').querySelectorAll(`img[data-bp="${bpId}"][data-k="${k}"]`)) {
+    img.src = url;
+    img.hidden = false;
+    const ph = img.parentElement.parentElement.querySelector('.ph');
+    if (ph) ph.style.display = 'none';
+  }
+}
+
+function paintGallery() {
+  if (!focusedId) return;
+  const def = ISLAND_MAP[focusedId];
+  const isl = islands.get(focusedId);
+  const n = moments.filter(m => m.islandId === focusedId).length;
+  const chosen = blueprintFor(focusedId, isl.blueprintId).id;
+
+  $('#g-title').textContent = `${def.emoji} ${def.name} 的图纸`;
+  $('#g-grid').innerHTML = BLUEPRINTS.map(bp => bpCard(bp, n, chosen)).join('');
+  for (const b of $('#g-grid').querySelectorAll('.bp')) {
+    b.onclick = () => chooseBlueprint(b.dataset.bp);
+  }
+  // 已经渲过的立刻回填，没渲过的逐张补上
+  renderGallery(fillThumb);
+}
+
+function chooseBlueprint(bpId) {
+  const isl = islands.get(focusedId);
+  if (!isl || !isl.setBlueprint(bpId)) return;
+  savePref(focusedId, bpId);
+  paintGallery();
+  toast(`${ISLAND_MAP[focusedId].name}改用「${BLUEPRINT_MAP[bpId].name}」图纸`);
+}
+
+$('#btn-blueprint').onclick = () => {
+  if (!focusedId) return;
+  paintGallery();
+  openModal('#modal-gallery');
+};
 
 let toastTimer;
 function toast(msg) {

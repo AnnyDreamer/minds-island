@@ -23,6 +23,7 @@
       </div>
     </div>
     <div class="top-actions">
+      <button id="btn-blueprint" class="ghost" title="换这座岛的图纸" hidden>图纸</button>
       <button id="btn-reset" class="ghost" title="回到全景">全景</button>
       <button id="btn-sample" class="ghost" title="载入示例数据">示例</button>
     </div>
@@ -114,6 +115,18 @@
         <button id="btn-delete" class="danger">删除这段记忆</button>
         <button class="ghost" data-close>关闭</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 图纸图鉴：挑这座岛最后要长成什么样 -->
+  <div id="modal-gallery" class="modal">
+    <div class="modal-card gallery">
+      <div class="modal-head">
+        <h2 id="g-title">图纸</h2>
+        <button class="close" data-close>×</button>
+      </div>
+      <p class="g-lead">挑一张图纸，这座岛最后就长成它的样子。<b>选的是终点，攒的是过程</b> —— 记忆会推着它一阶一阶长过去。</p>
+      <div id="g-grid" class="g-grid"></div>
     </div>
   </div>
 

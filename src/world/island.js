@@ -48,7 +48,7 @@ function ringSlot(i) {
   return { ring: 63, slot: 0, cap: 1 };
 }
 
-function rnd(seed) {
+export function rnd(seed) {
   let s = seed;
   return () => (s = (s * 9301 + 49297) % 233280) / 233280;
 }
