@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEFAULT_TERRAIN } from './terrains.js';
 
 export const R = 3.4;          // 岛屿地表半径
 export const EDGE_SEG = 64;    // 边缘细分：地表与岩体共用，接缝才严丝合缝
@@ -61,7 +62,8 @@ export function makeSurface(rand) {
  * 地表：同心环网格。顶点色只存明暗与土质变化，
  * 岛屿的情绪色由 material.color 相乘上去。
  */
-export function makeTopGeometry(edge, surfaceY) {
+export function makeTopGeometry(edge, surfaceY, tr = DEFAULT_TERRAIN) {
+  const [t0, t1, t2] = tr.top, [s0, s1, s2] = tr.soil;
   const pos = [], col = [], idx = [];
   const EPS = 0.12;
 
@@ -73,9 +75,9 @@ export function makeTopGeometry(edge, surfaceY) {
     const soil = Math.min(1, Math.hypot(dx, dz) * 0.55 + Math.pow(t, 8) * 0.75);
     const light = 0.64 + y * 0.34;
     col.push(
-      light * (1 + soil * 0.34) * 0.86,
-      light * (1 - soil * 0.10) * 1.16,
-      light * (1 - soil * 0.36) * 0.78
+      light * (1 + soil * s0) * t0,
+      light * (1 + soil * s1) * t1,
+      light * (1 + soil * s2) * t2
     );
   };
 
@@ -105,7 +107,8 @@ export function makeTopGeometry(edge, surfaceY) {
 }
 
 /** 岩体：按剖面逐层收窄，层间加角向噪声，顶部一圈土壤断层 */
-export function makeRockGeometry(edge, rand) {
+export function makeRockGeometry(edge, rand, tr = DEFAULT_TERRAIN) {
+  const [r0, r1, r2] = tr.rockSoil;
   const pos = [], col = [], idx = [];
   const n1 = rand() * 9, n2 = rand() * 9, n3 = rand() * 9;
   const rings = [];
@@ -129,9 +132,9 @@ export function makeRockGeometry(edge, rand) {
       const shade = 0.30 + 0.60 * Math.pow(1 - depth, 1.9);
       const soil = Math.max(0, 1 - depth * 7);          // 顶部一圈泥土色
       col.push(
-        shade * (1 + soil * 0.55),
-        shade * (1 - soil * 0.10),
-        shade * 1.06 * (1 - soil * 0.42)
+        shade * (1 + soil * r0),
+        shade * (1 + soil * r1),
+        shade * 1.06 * (1 + soil * r2)
       );
     }
     rings.push(start);

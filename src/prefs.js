@@ -17,6 +17,7 @@ function load() {
     cache = {};
   }
   if (!cache.blueprints) cache.blueprints = {};
+  if (!cache.terrains) cache.terrains = {};
   return cache;
 }
 
@@ -40,4 +41,14 @@ export function setBlueprint(islandId, bpId) {
 
 export function allBlueprints() {
   return { ...load().blueprints };
+}
+
+/** 这座岛选的地貌；没挑过返回 null，由 terrainFor() 回退到草原 */
+export function getTerrain(islandId) {
+  return load().terrains[islandId] || null;
+}
+
+export function setTerrain(islandId, tid) {
+  load().terrains[islandId] = tid;
+  save();
 }

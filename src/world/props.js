@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { R, EDGE_SEG, tint, radiusAt } from './terrain.js';
+import { DEFAULT_TERRAIN } from './terrains.js';
+import { PARTS } from './buildings.js';
 
 /**
  * 把一串零件按「解锁顺序」合成一个几何，并记下每件结束时的顶点偏移。
@@ -32,7 +34,8 @@ export function scatter(rand, surfaceY, count, maxR, minGap, innerHole, avoid = 
 
 // ── 单件零件 ────────────────────────────────────────────
 
-function treeGeo(rand, x, z, surfaceY) {
+function treeGeo(rand, x, z, surfaceY, tr = DEFAULT_TERRAIN) {
+  const [lr, lg, lb] = tr.leaf;
   const scale = 0.88 + rand() * 0.75;
   const trunkH = 0.40 + rand() * 0.24;
   const t = new THREE.CylinderGeometry(0.048, 0.082, trunkH, 5);
@@ -41,14 +44,15 @@ function treeGeo(rand, x, z, surfaceY) {
   const parts = [tint(t.toNonIndexed(), brown * 1.55, brown, brown * 0.70)];
 
   const hue = 0.62 + rand() * 0.5;
-  if (rand() > 0.42) {
+  // 针叶还是团块，由地貌决定概率：雪原几乎全是针叶，湿地几乎全是团块
+  if (rand() < tr.conifer) {
     let y = trunkH * 0.70;
     for (let li = 0; li < 3; li++) {
       const r = 0.38 - li * 0.092, lh = 0.44 - li * 0.052;
       const c = new THREE.ConeGeometry(r, lh, 6);
       c.translate(0, y + lh / 2, 0);
       const s = 0.46 + li * 0.15;
-      parts.push(tint(c.toNonIndexed(), s * 0.56 * hue, s * 0.94, s * 0.42 * hue));
+      parts.push(tint(c.toNonIndexed(), s * 0.56 * hue * lr, s * 0.94 * lg, s * 0.42 * hue * lb));
       y += lh * 0.48;
     }
   } else {
@@ -60,7 +64,7 @@ function treeGeo(rand, x, z, surfaceY) {
       c.rotateY(rand() * 3);
       c.translate((rand() - 0.5) * 0.22, trunkH + 0.16 + li * 0.20, (rand() - 0.5) * 0.22);
       const s = 0.50 + li * 0.13 + rand() * 0.08;
-      parts.push(tint(c.toNonIndexed(), s * 0.70 * hue, s * 0.96, s * 0.38 * hue));
+      parts.push(tint(c.toNonIndexed(), s * 0.70 * hue * lr, s * 0.96 * lg, s * 0.38 * hue * lb));
     }
   }
 
@@ -135,26 +139,44 @@ function flowerGeo(rand, x, z, surfaceY) {
 // ── 成长序列 ────────────────────────────────────────────
 
 /**
+ * 地貌自带的小件：沙洲的仙人掌、雪原的雪人。
+ * 借用建筑零件（同样是顶点色 + flatShading），所以能和树合并进同一条顶点流。
+ */
+function extraGeo(rand, x, z, surfaceY, name) {
+  const bag = PARTS[name](rand);
+  const g = mergeGeometries(bag.solid);
+  const s = 0.78 + rand() * 0.5;
+  g.scale(s, s, s);
+  g.rotateY(rand() * 6.3);
+  g.translate(x, surfaceY(x, z) - 0.02, z);
+  return g;
+}
+
+/**
  * 走「树木」材质的成长物：树、石头、藤蔓，按解锁节奏交错。
  * 记忆越多，岛上长出来的越多。
  */
-export function makeGrowth(rand, surfaceY, edge, avoid = []) {
+export function makeGrowth(rand, surfaceY, edge, avoid = [], tr = DEFAULT_TERRAIN) {
   const treeSpots = scatter(rand, surfaceY, 13, 0.93, 0.72, 2.35, avoid, 0.95);
   const stoneSpots = scatter(rand, surfaceY, 8, 0.94, 0.45, 2.05, avoid, 0.65);
-  const pattern = ['tree', 'tree', 'stone', 'tree', 'vine', 'tree', 'stone', 'tree', 'vine', 'tree'];
+  const pattern = tr.extra
+    ? ['tree', 'extra', 'stone', 'tree', 'vine', 'tree', 'stone', 'extra', 'vine', 'tree']
+    : ['tree', 'tree', 'stone', 'tree', 'vine', 'tree', 'stone', 'tree', 'vine', 'tree'];
   const parts = [];
   let ti = 0, si = 0, vi = 0, pi = 0;
 
   while (ti < treeSpots.length || si < stoneSpots.length || vi < 8) {
     const kind = pattern[pi++ % pattern.length];
     if (kind === 'tree' && ti < treeSpots.length) {
-      parts.push(treeGeo(rand, treeSpots[ti][0], treeSpots[ti][1], surfaceY)); ti++;
+      parts.push(treeGeo(rand, treeSpots[ti][0], treeSpots[ti][1], surfaceY, tr)); ti++;
+    } else if (kind === 'extra' && ti < treeSpots.length) {
+      parts.push(extraGeo(rand, treeSpots[ti][0], treeSpots[ti][1], surfaceY, tr.extra)); ti++;
     } else if (kind === 'stone' && si < stoneSpots.length) {
       parts.push(stoneGeo(rand, stoneSpots[si][0], stoneSpots[si][1], surfaceY)); si++;
     } else if (kind === 'vine' && vi < 8) {
       parts.push(vineGeo(rand, edge)); vi++;
     } else if (ti < treeSpots.length) {
-      parts.push(treeGeo(rand, treeSpots[ti][0], treeSpots[ti][1], surfaceY)); ti++;
+      parts.push(treeGeo(rand, treeSpots[ti][0], treeSpots[ti][1], surfaceY, tr)); ti++;
     } else if (si < stoneSpots.length) {
       parts.push(stoneGeo(rand, stoneSpots[si][0], stoneSpots[si][1], surfaceY)); si++;
     } else { parts.push(vineGeo(rand, edge)); vi++; }
@@ -163,9 +185,9 @@ export function makeGrowth(rand, surfaceY, edge, avoid = []) {
 }
 
 /** 走「地表」材质的成长物：草和花，跟着岛屿一起变色 */
-export function makeGrowthTop(rand, surfaceY, avoid = []) {
+export function makeGrowthTop(rand, surfaceY, avoid = [], tr = DEFAULT_TERRAIN) {
   const grassSpots = scatter(rand, surfaceY, 72, 0.96, 0.17, 1.90, avoid, 0.48);
-  const flowerSpots = scatter(rand, surfaceY, 28, 0.93, 0.24, 2.00, avoid, 0.58);
+  const flowerSpots = scatter(rand, surfaceY, Math.round(28 * tr.flower), 0.93, 0.24, 2.00, avoid, 0.58);
   const pattern = ['grass', 'grass', 'grass', 'flower', 'grass', 'grass', 'flower'];
   const parts = [];
   let gi = 0, fi = 0, pi = 0;

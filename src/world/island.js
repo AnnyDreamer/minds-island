@@ -4,20 +4,17 @@ import { WORLD, EMOTION_MAP } from '../config.js';
 import { makeEdge, makeSurface, makeTopGeometry, makeRockGeometry } from './terrain.js';
 import { makeGrowth, makeGrowthTop, makeCrags, makeFireflies, makePond, scatter } from './props.js';
 import { makeStructures, makeLandmarkStages, stageFor } from './buildings.js';
+import { terrainFor } from './terrains.js';
 
 const _tmp = new THREE.Vector3();
-
-// 地表的草地基色。情绪色往这上面染，而不是直接替换，
-// 否则暖色系的岛整块看起来像沙地。
-const GROUND = new THREE.Color('#86a267');
 
 /**
  * 岩体材质：自发光按高度衰减。
  * 不这么做的话记忆一多，整个倒锥都会亮起来，像个蛋筒。
  */
-function rockMaterial() {
+function rockMaterial(color = '#655d7d') {
   const mat = new THREE.MeshStandardMaterial({
-    color: '#655d7d', vertexColors: true,
+    color, vertexColors: true,
     roughness: 0.96, metalness: 0.02, flatShading: true,
     emissive: '#000000', emissiveIntensity: 0,
   });
@@ -61,6 +58,9 @@ export class Island {
     this.orbs = [];
     this.baseColor = new THREE.Color(def.color);
     this.blueprintId = def.blueprint || null;   // 这座岛选的图纸，null = 用默认那张
+    this.terrainId = def.terrain || null;       // 这座岛选的地貌，null = 草原
+    this.terrain = terrainFor(this.terrainId);
+    this.ground = new THREE.Color(this.terrain.ground);
     this.tint = this.baseColor.clone();
     this._pulse = 0;
 
@@ -190,6 +190,21 @@ export class Island {
     this.structGlow = null;
   }
 
+  /**
+   * 拆掉整座岛。换地貌改的是地表、岩体、草木的颜色和形态，
+   * 不像换图纸那样能局部重来，所以整座重建 —— 地形种子是定死的，
+   * 重建出来还是同一座岛的轮廓，只是换了层皮。
+   */
+  dispose() {
+    this.clearBlueprint();
+    this.group.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+      for (const m of ms) { if (m.map) m.map.dispose(); m.dispose(); }
+    });
+    if (this.group.parent) this.group.parent.remove(this.group);
+  }
+
   /** 换一张图纸。岛上已有的记忆不动，只是这座岛照着新图纸重新长一遍。 */
   setBlueprint(id) {
     if (id === this.blueprintId) return false;
@@ -213,15 +228,15 @@ export class Island {
 
     // ── 地表：顶点色只管明暗与土质，情绪色由 material.color 相乘
     this.topMat = new THREE.MeshStandardMaterial({
-      color: GROUND.clone().lerp(this.baseColor, 0.52), vertexColors: true,
+      color: this.ground.clone().lerp(this.baseColor, 0.52), vertexColors: true,
       roughness: 0.84, metalness: 0.03, flatShading: true,
       emissive: this.baseColor.clone(), emissiveIntensity: 0.05,
     });
-    this.top = new THREE.Mesh(makeTopGeometry(edge, surfaceY).toNonIndexed(), this.topMat);
+    this.top = new THREE.Mesh(makeTopGeometry(edge, surfaceY, this.terrain).toNonIndexed(), this.topMat);
     this.land.add(this.top);
 
     // ── 草和花：和地表同材质，但按记忆数逐件长出来
-    const gt = makeGrowthTop(rand, surfaceY, lots);
+    const gt = makeGrowthTop(rand, surfaceY, lots, this.terrain);
     this.growthTop = new THREE.Mesh(gt.geo, this.topMat);
     this.growthTopSeq = gt;
     this.growthTop.geometry.setDrawRange(0, 0);
@@ -230,10 +245,10 @@ export class Island {
     // ── 岩体 + 崖壁碎石
     this.rock = new THREE.Mesh(
       mergeGeometries([
-        makeRockGeometry(edge, rand).toNonIndexed(),
+        makeRockGeometry(edge, rand, this.terrain).toNonIndexed(),
         makeCrags(rand, edge),
       ]),
-      rockMaterial()
+      rockMaterial(this.terrain.rock)
     );
     this.land.add(this.rock);
 
@@ -243,7 +258,7 @@ export class Island {
     this.floraMat = floraMat;
 
     // ── 树、石、藤蔓：记忆越多，长出来的越多
-    const gr = makeGrowth(rand, surfaceY, edge, lots);
+    const gr = makeGrowth(rand, surfaceY, edge, lots, this.terrain);
     this.growth = new THREE.Mesh(gr.geo, floraMat);
     this.growthSeq = gr;
     this.growth.geometry.setDrawRange(0, 0);
@@ -379,7 +394,7 @@ export class Island {
     }
     this.tint = mixed;
 
-    this.topMat.color.copy(GROUND).lerp(mixed, 0.52);
+    this.topMat.color.copy(this.ground).lerp(mixed, 0.52);
     this.topMat.emissive.copy(mixed);
     this.topMat.emissiveIntensity = n ? Math.min(0.13, 0.03 + n * 0.013) : 0.025;
 

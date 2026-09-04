@@ -6,7 +6,9 @@ import { createWorld } from './world/scene.js';
 import { Island } from './world/island.js';
 import { BLUEPRINTS, BLUEPRINT_MAP, STAGE_AT, blueprintFor, stageFor } from './world/buildings.js';
 import { renderGallery } from './world/gallery.js';
-import { getBlueprint, setBlueprint as savePref } from './prefs.js';
+import { TERRAINS, terrainFor } from './world/terrains.js';
+import { getBlueprint, setBlueprint as savePref,
+         getTerrain, setTerrain as saveTerrain } from './prefs.js';
 import { createOrb } from './world/memory.js';
 
 const $ = s => document.querySelector(s);
@@ -15,7 +17,7 @@ const world = createWorld($('#stage'));
 // ── 造岛 ───────────────────────────────────────────────
 const islands = new Map();
 ISLANDS.forEach((def, i) => {
-  const isl = new Island({ ...def, blueprint: getBlueprint(def.id) }, i, ISLANDS.length);
+  const isl = new Island({ ...def, blueprint: getBlueprint(def.id), terrain: getTerrain(def.id) }, i, ISLANDS.length);
   isl.halo.raycast = isl.label.raycast = () => {};
   world.scene.add(isl.group);
   islands.set(def.id, isl);
@@ -225,12 +227,52 @@ function paintGallery() {
   const chosen = blueprintFor(focusedId, isl.blueprintId).id;
 
   $('#g-title').textContent = `${def.emoji} ${def.name} 的图纸`;
+  paintTerrains(terrainFor(isl.terrainId).id);
   $('#g-grid').innerHTML = BLUEPRINTS.map(bp => bpCard(bp, n, chosen)).join('');
   for (const b of $('#g-grid').querySelectorAll('.bp')) {
     b.onclick = () => chooseBlueprint(b.dataset.bp);
   }
   // 已经渲过的立刻回填，没渲过的逐张补上
   renderGallery(fillThumb);
+}
+
+function paintTerrains(cur) {
+  $('#g-terrain').innerHTML = TERRAINS.map(t => `
+    <button class="tr${t.id === cur ? ' on' : ''}" data-tr="${t.id}" title="${t.tag}">
+      <span class="tr-em">${t.emoji}</span>
+      <span class="tr-nm">${t.name}</span>
+      <span class="tr-tag">${t.tag}</span>
+    </button>`).join('');
+  for (const b of $('#g-terrain').querySelectorAll('.tr'))
+    b.onclick = () => chooseTerrain(b.dataset.tr);
+}
+
+/**
+ * 换地貌：地表、岩体、草木的颜色和形态全变了，没法像换图纸那样局部重来，
+ * 所以整座岛拆了重建。地形种子是定死的，重建出来还是同一座岛的轮廓。
+ */
+function chooseTerrain(tid) {
+  const id = focusedId;
+  if (!id) return;
+  const old = islands.get(id);
+  if (terrainFor(old.terrainId).id === tid) return;
+
+  saveTerrain(id, tid);
+  const i = ISLANDS.findIndex(d => d.id === id);
+  old.dispose();
+  const isl = new Island(
+    { ...ISLANDS[i], blueprint: getBlueprint(id), terrain: tid }, i, ISLANDS.length);
+  isl.halo.raycast = isl.label.raycast = () => {};
+  world.scene.add(isl.group);
+  islands.set(id, isl);
+
+  renderIsland(id);
+  if (moments.length) applyTime(timeT);        // 时间轴停在哪，重建完还停在哪
+  for (const [k, o] of islands) o.setDim(k !== id);
+  focusIsland(isl);
+  isl.pulse();
+  paintGallery();
+  toast(`${ISLAND_MAP[id].name}换成「${terrainFor(tid).name}」`);
 }
 
 function chooseBlueprint(bpId) {
