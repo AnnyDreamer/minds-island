@@ -81,17 +81,24 @@ requestAnimationFrame(animate);
 let drag;
 canvas.onpointerdown = e => {
   if (e.button !== 0) return;
-  canvas.setPointerCapture(e.pointerId);
   drag = { x: e.screenX, y: e.screenY, left: window.screenX, top: window.screenY };
+  e.preventDefault();
 };
-canvas.onpointermove = e => {
+window.addEventListener('pointermove', e => {
   if (!drag) return;
   const dx = e.screenX - drag.x, dy = e.screenY - drag.y;
   if (Math.hypot(dx, dy) > 3) api.move(drag.left + dx, drag.top + dy);
-};
-canvas.onlostpointercapture = () => { drag = null; };
+});
+window.addEventListener('pointerup', () => { drag = null; });
+window.addEventListener('pointercancel', () => { drag = null; });
 canvas.ondblclick = () => api.open();
 canvas.oncontextmenu = e => { e.preventDefault(); api.menu(); };
+window.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'i') {
+    e.preventDefault();
+    api.togglePassthrough();
+  }
+});
 api.onSelect(select);
 api.ready(definitions.map(({ id, name }) => ({ id, name })));
 window.addEventListener('storage', e => {

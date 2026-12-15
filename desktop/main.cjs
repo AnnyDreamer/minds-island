@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, protocol, net, globalShortcut } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -74,9 +74,9 @@ function refreshMenu() {
       widget.setAlwaysOnTop(state.pinned, 'floating');
       save();
     } },
-    { label: '鼠标穿透（从菜单栏取消）', type: 'checkbox', checked: passthrough, click: item => {
+    { label: '鼠标穿透（⌘⇧I 切换）', type: 'checkbox', checked: passthrough, click: item => {
       passthrough = item.checked;
-      widget.setIgnoreMouseEvents(passthrough);
+      widget.setIgnoreMouseEvents(passthrough, { forward: true });
     } },
     { label: '回到屏幕右下角', click: () => place(state.width) },
     { label: widget.isVisible() ? '隐藏小岛' : '显示小岛', click: () => {
@@ -90,6 +90,12 @@ function refreshMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu' }, { role: 'editMenu' }, { label: '陪伴小岛', submenu: menu },
   ]));
+}
+function togglePassthrough() {
+  passthrough = !passthrough;
+  widget?.setIgnoreMouseEvents(passthrough, { forward: true });
+  if (widget && !passthrough) widget.showInactive();
+  refreshMenu();
 }
 
 function start() {
@@ -115,6 +121,7 @@ function start() {
   widget.setAlwaysOnTop(state.pinned, 'floating');
   widget.setVisibleOnAllWorkspaces(true);
   widget.on('closed', () => app.quit());
+  globalShortcut.register('CommandOrControl+Shift+I', togglePassthrough);
   screen.on('display-removed', () => place(state.width, ...widget.getPosition()));
   tray = new Tray(nativeImage.createEmpty());
   tray.setTitle('🏝️');
@@ -134,6 +141,7 @@ function start() {
   });
   listen('open', openWorld);
   listen('menu', () => menu.popup({ window: widget }));
+  listen('toggle-passthrough', togglePassthrough);
   listen('move', (x, y) => {
     if (Number.isSafeInteger(x) && Number.isSafeInteger(y)) place(state.width, x, y);
   });
@@ -142,5 +150,6 @@ function start() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { widget?.showInactive(); if (tray) refreshMenu(); });
+  app.on('will-quit', () => globalShortcut.unregisterAll());
   app.whenReady().then(start);
 }
