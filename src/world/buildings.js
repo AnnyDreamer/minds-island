@@ -23,7 +23,7 @@ const ROOF_G = [0.30, 0.46, 0.34];
 
 const bag = () => ({ solid: [], glow: [], spin: null });
 const put = (b, geo, c, isGlow) =>
-  (isGlow ? b.glow : b.solid).push(tint(geo.toNonIndexed(), c[0], c[1], c[2]));
+  (isGlow ? b.glow : b.solid).push(tint(geo.index ? geo.toNonIndexed() : geo, c[0], c[1], c[2]));
 
 /** 声明这座建筑有个会转的部件：绕 axis 轴、以 pivot 为中心 */
 const spins = (b, axis, speed, pivot) => (b.spin = { solid: [], glow: [], axis, speed, pivot });
@@ -609,8 +609,123 @@ function observatory(rand) {
   return b;
 }
 
+// 圣诞奇遇。所有零件朝 +Z，装到岛上时一起转向专注镜头。
+const RED = [2.6, 0.036, 0.065], GOLD = [3, 1.45, 0.09];
+const FUR = [2.6, 2.5, 2.3], INK = [0.028, 0.018, 0.035];
+const MINT = [0.045, 1.36, 0.85];
+
+function santa() {
+  const b = bag();
+  function oval(color, x, y, z, w, h, d, tilt = 0) {
+    const g = sph(1, 12, 0, 0, 0);
+    g.scale(w, h, d).rotateZ(tilt).translate(x, y, z);
+    put(b, g, color);
+  }
+  for (const s of [-1, 1]) {
+    oval(INK, s * 0.19, 0.13, 0.065, 0.17, 0.14, 0.23);
+    put(b, cyl(0.13, 0.13, 0.23, 8, s * 0.19, 0.26, 0), RED);
+  }
+  oval(RED, 0, 0.67, 0, 0.5, 0.54, 0.44);
+  put(b, cyl(0.49, 0.47, 0.12, 16, 0, 0.38, 0).scale(1, 1, 0.89), FUR);
+  put(b, cyl(0.51, 0.5, 0.13, 16, 0, 0.61, 0).scale(1, 1, 0.89), INK);
+  put(b, box(0.21, 0.17, 0.05, 0, 0.61, 0.45), GOLD);
+  put(b, box(0.12, 0.08, 0.05, 0, 0.61, 0.46), INK);
+  // 一只手举起来打招呼
+  oval(RED, -0.5, 1, 0, 0.16, 0.33, 0.17, 0.86);
+  oval(FUR, -0.68, 1.16, 0, 0.17, 0.08, 0.17, 0.6);
+  oval(RED, -0.74, 1.31, 0, 0.14, 0.18, 0.14, 0.32);
+  oval(RED, -0.62, 1.31, 0.06, 0.07, 0.09, 0.07);
+  oval(RED, 0.46, 0.82, 0, 0.16, 0.31, 0.17, 0.45);
+  oval(FUR, 0.55, 0.64, 0, 0.17, 0.08, 0.17, 0.45);
+  oval(RED, 0.6, 0.52, 0, 0.14, 0.15, 0.14);
+
+  oval(FUR, 0, 1.29, -0.06, 0.48, 0.48, 0.42);
+  oval([2.5, 1.18, 0.67], 0, 1.39, 0.12, 0.43, 0.39, 0.37);
+  oval(FUR, 0, 1.08, 0.31, 0.41, 0.32, 0.22);
+  oval(INK, 0, 1.13, 0.525, 0.075, 0.066, 0.025);
+  for (const s of [-1, 1]) {
+    oval(INK, s * 0.158, 1.46, 0.462, 0.041, 0.058, 0.033);
+    oval(FUR, s * 0.16, 1.557, 0.437, 0.085, 0.027, 0.03, -s * 0.17);
+    oval([2.6, 0.35, 0.29], s * 0.285, 1.35, 0.393, 0.076, 0.045, 0.038);
+    oval(FUR, s * 0.145, 1.22, 0.508, 0.19, 0.084, 0.08, -s * 0.27);
+  }
+  oval([2.7, 0.58, 0.34], 0, 1.33, 0.51, 0.11, 0.085, 0.095);
+  put(b, cyl(0.19, 0.46, 0.4, 16, 0, 0, 0).rotateZ(-0.29).translate(0.06, 1.84, 0), RED);
+  oval(RED, 0.28, 1.94, 0, 0.32, 0.15, 0.17, -0.48);
+  put(b, cyl(0.46, 0.5, 0.16, 16, 0, 1.65, 0), FUR);
+  oval(FUR, 0.55, 1.77, 0, 0.15, 0.15, 0.15);
+  return b;
+}
+
+function christmasTree() {
+  const b = bag();
+  put(b, cyl(0.15, 0.19, 0.85, 9, 0, 0.425, 0), DARKWOOD);
+  for (let i = 0; i < 4; i++) {
+    const r = 1.08 - i * 0.19, y = 0.68 + i * 0.53, h = 1.38 - i * 0.12;
+    put(b, cone(r, h, 16, 0, y + h / 2, 0), [0.026, 0.43 + i * 0.13, 0.23 + i * 0.035]);
+    // 灯串沿着枝叶垂成弧形，彩球挂在每段弧的两端
+    const count = (9 - i) * 5;
+    for (let j = 0; j < count; j++) {
+      const a = j * Math.PI * 2 / count + i * 0.53;
+      const dy = 0.105 + 0.16 * Math.cos(j * Math.PI / 5) ** 2;
+      const d = r * (1 - dy / h) + 0.025;
+      const ball = j % 5 === 0;
+      const bulb = sph(ball ? 0.094 : 0.035, ball ? 8 : 5, d * Math.sin(a), y + dy, d * Math.cos(a));
+      put(b, bulb, ball ? [RED, GOLD, MINT][(j / 5 + i) % 3] : [2.5, 1.26, 0.32], !ball);
+    }
+  }
+  const star = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = i * Math.PI / 5, r = i % 2 ? 0.15 : 0.33;
+    const x = Math.sin(a) * r, y = Math.cos(a) * r;
+    if (i === 0) star.moveTo(x, y); else star.lineTo(x, y);
+  }
+  star.closePath();
+  const topper = new THREE.ExtrudeGeometry(star, { depth: 0.08, bevelThickness: 0.025, bevelSize: 0.02, bevelSegments: 1 });
+  b.glow.push(tint(topper.translate(0, 3.49, -0.04), 3, 1.32, 0.12));
+  return b;
+}
+
+function presents() {
+  const b = bag();
+  function gift(x, y, z, w, h, angle, paper, ribbon) {
+    const place = (g, color) => put(b, g.rotateY(angle).translate(x, y, z), color);
+    place(box(w, h, w, 0, h / 2, 0), paper);
+    place(box(w * 1.06, h * 0.22, w * 1.06, 0, h * 0.89, 0), paper);
+    for (const side of [-1, 1]) {
+      place(box(w * 1.08, h * 1.02, w * 0.17, 0, h * 0.51, 0).rotateY(side === 1 ? Math.PI / 2 : 0), ribbon);
+      const loop = new THREE.TorusGeometry(w * 0.14, w * 0.035, 5, 10);
+      place(loop.scale(1, 0.55, 1).rotateZ(side * 0.48).translate(side * w * 0.14, h + w * 0.105, 0), ribbon);
+    }
+  }
+  gift(0, 0, 0, 0.62, 0.54, -0.13, RED, GOLD);
+  gift(0, 0.55, 0, 0.41, 0.33, 0.19, GOLD, RED);
+  gift(0.59, 0, 0.07, 0.42, 0.64, 0.12, MINT, FUR);
+  gift(-0.49, 0, 0.22, 0.36, 0.35, -0.24, [0.54, 0.21, 1.6], GOLD);
+  gift(0.22, 0, 0.53, 0.37, 0.28, 0.15, FUR, RED);
+  return b;
+}
+
+// 让礼物和靴子落在同一片平整的积雪上，雪坡下沿伸入起伏的岛面。
+function snowbank() {
+  const b = bag();
+  put(b, cyl(1.72, 1.87, 0.18, 24, 0, -0.09, 0).scale(1, 1, 0.87), [1.18, 1.32, 1.5]);
+  put(b, cyl(1.87, 1.45, 0.75, 24, 0, -0.555, 0).scale(1, 1, 0.87), SNOW);
+  return b;
+}
+
+function christmasStage(name, scale, extras = []) {
+  const items = [
+    [snowbank, 1, 0, 0], [christmasTree, 1, 0.33, -0.3], [santa, 1, -0.89, 0.45, 0.18],
+    [presents, 1, 0.6, 0.68], ...extras,
+  ];
+  return { name, height: 3.85 * scale, items: items.map(([part, size, x, z, yaw = 0]) =>
+    [part, size * scale, x * scale, z * scale, yaw]) };
+}
+
 // ── 零件表：图鉴和图纸都从这里取件 ─────────────────────
 export const PARTS = {
+  santa, christmasTree, presents,
   fence, bench, lamp, tent, hut, swing, seesaw, banner, bridge, windmill,
   tower, treehouse, pier, arch, campfire, flagpole, balloon, cairn,
   carousel, ferris, castle, lighthouse,
@@ -627,6 +742,17 @@ export const PARTS = {
  * side 是周边会盖起来的中小件（每 2.5 条记忆一座，最多 5 座）
  */
 export const BLUEPRINTS = [
+  {
+    id: 'christmas', name: '圣诞奇遇', emoji: '🎄', baseLift: 0.12, yaw: Math.PI / 2,
+    tag: '圣诞老人带来一堆礼物，树上的星星亮了',
+    side: [lamp, snowman, hut, lamp, snowman],
+    stages: [
+      christmasStage('树下的礼物', 0.91),
+      christmasStage('雪人来访', 1, [[snowman, 1.15, 1.56, -0.17]]),
+      christmasStage('礼物成堆', 1.08, [[snowman, 1.2, 1.56, -0.17], [presents, 0.82, -1.15, -0.6, Math.PI]]),
+      christmasStage('圣诞之夜', 1.16, [[snowman, 1.2, 1.56, -0.17], [presents, 0.82, -1.15, -0.6, Math.PI], [lamp, 1.7, -1.52, -0.93], [lamp, 1.7, 1.36, -1.1]]),
+    ],
+  },
   {
     id: 'castle', name: '城堡', emoji: '🏰',
     tag: '从一顶帐篷起家，最后立起城墙和四座角塔',
@@ -784,7 +910,9 @@ const FALLBACK_BP = BLUEPRINT_MAP.castle;
 
 /** 岛屿 id + 用户的选择 → 那张图纸 */
 export function blueprintFor(islandId, chosen) {
-  return BLUEPRINT_MAP[chosen] || BLUEPRINT_MAP[DEFAULT_BLUEPRINT[islandId]] || FALLBACK_BP;
+  if (BLUEPRINT_MAP[chosen]) return BLUEPRINT_MAP[chosen];
+  if (islandId === 'family' && new Date().getMonth() === 11) return BLUEPRINT_MAP.christmas;
+  return BLUEPRINT_MAP[DEFAULT_BLUEPRINT[islandId]] || FALLBACK_BP;
 }
 
 /** 记忆数 → 地标处在第几阶段 */
@@ -800,9 +928,9 @@ export function stageFor(n) {
  * 之后只切 visible，记忆攒够了整座换掉。
  */
 export function makeLandmarkStages(islandId, chosen, rand, surfaceY) {
-  const y0 = surfaceY(0, 0);
   const bp = blueprintFor(islandId, chosen);
-  return bp.stages.map(({ items }) => {
+  const y0 = surfaceY(0, 0) + (bp.baseLift || 0);
+  return bp.stages.map(({ items, height }) => {
     const solid = [], glow = [], spinners = [];
     for (const [fn, sc, x, z, rot = 0] of items) {
       const b = fn(rand);
@@ -818,6 +946,8 @@ export function makeLandmarkStages(islandId, chosen, rand, surfaceY) {
       if (b.spin) spinners.push(liftSpinner(b.spin, sc, x, y0, z, rot));
     }
     return {
+      yaw: bp.yaw || 0,
+      labelHeight: height ? y0 + height + 0.85 : 3.7,
       solid: solid.length ? mergeGeometries(solid) : null,
       glow: glow.length ? mergeGeometries(glow) : null,
       spinners,

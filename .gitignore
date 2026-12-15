@@ -2,3 +2,12 @@ node_modules
 dist
 .DS_Store
 .gstack/
+
+/dist-desktop/
+
+# 本机部署配置与构建归档
+/deploy.sh
+/mind-islands-dist.zip
+.env
+.env.*
+!.env.example

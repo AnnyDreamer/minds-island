@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { ISLANDS, EMOTIONS, ISLAND_MAP } from './config.js';
+import { ISLANDS, EMOTIONS, ISLAND_MAP, WORLD,
+         registerIsland, ISLAND_PALETTE, isBuiltin } from './config.js';
 import { listMoments, addMoment, removeMoment, uid, isDegraded } from './store.js';
 import { fileToMoment, textThumb } from './media.js';
 import { createWorld } from './world/scene.js';
@@ -8,8 +9,14 @@ import { BLUEPRINTS, BLUEPRINT_MAP, STAGE_AT, blueprintFor, stageFor } from './w
 import { renderGallery } from './world/gallery.js';
 import { Bridges } from './world/bridges.js';
 import { TERRAINS, terrainFor } from './world/terrains.js';
+import { seasonAt } from './world/seasons.js';
+import { Courier } from './world/courier.js';
+import { classify, hasKey, getConfig, setConfig,
+         PROVIDERS, providerById, NEW_ISLAND } from './ai.js';
 import { getBlueprint, setBlueprint as savePref,
-         getTerrain, setTerrain as saveTerrain } from './prefs.js';
+         getTerrain, setTerrain as saveTerrain,
+         getLastPick, setLastPick,
+         getIslands as savedIslands, saveIsland } from './prefs.js';
 import { createOrb } from './world/memory.js';
 import { toWeights, weightsOf, normalize, dominant, parts, mixHex,
          withAdded, withRemoved } from './emotions.js';
@@ -18,6 +25,9 @@ const $ = s => document.querySelector(s);
 const world = createWorld($('#stage'));
 
 // ── 造岛 ───────────────────────────────────────────────
+// 上次长出来的岛先认回来，再一起造 —— 它们和内置那五座之后就没有区别了
+savedIslands().forEach(registerIsland);
+
 const islands = new Map();
 ISLANDS.forEach((def, i) => {
   const isl = new Island({ ...def, blueprint: getBlueprint(def.id), terrain: getTerrain(def.id) }, i, ISLANDS.length);
@@ -36,6 +46,9 @@ bridges.onLink = (a, b, spec) => {
   if (!bridgeReady || playing || timeT < 0.999) return;
   toast(`${spec.emoji} ${ISLAND_MAP[a].name} 和 ${ISLAND_MAP[b].name} 之间通了${spec.name}`);
 };
+
+// 记忆先到总部，认出归属再飞向那座岛
+const courier = new Courier(world.scene);
 
 // ── 相机漫游 ───────────────────────────────────────────
 let fly = null;
@@ -93,7 +106,7 @@ function enterFocus(id) {
   markActive(id);
   $('#btn-reset').textContent = '退出';
   $('#btn-blueprint').hidden = false;
-  $('#hint').textContent = '绕着它拖一圈 · 点击记忆球打开 · 右上角「图纸」换它长成什么样 · Esc 退出';
+  $('#hint').textContent = '点击记忆球打开 · N 记一句 / V 说一句 · 右上角「图纸」换它长成什么样 · Esc 退出';
 }
 
 function exitFocus() {
@@ -105,10 +118,27 @@ function exitFocus() {
   markActive(null);
   $('#btn-reset').textContent = '全景';
   $('#btn-blueprint').hidden = true;
-  $('#hint').textContent = '拖拽旋转 · 滚轮缩放 · 点击岛屿单独查看 · 点击记忆球打开';
+  $('#hint').textContent = '拖拽旋转 · 滚轮缩放 · 点击岛屿单独查看 · 点击记忆球打开 · N 记一句 / V 说一句';
 }
 
 $('#btn-reset').onclick = exitFocus;
+
+// ── 净屏：藏起所有 HUD，只留画面，方便截图和录屏 ────────
+// 退出的按钮本身留在右上角，只是全透明 —— 画面里看不见，鼠标挪过去就显形
+let cleanMode = false;
+function setClean(on) {
+  cleanMode = on;
+  document.body.classList.toggle('clean', on);
+  $('#btn-clean').textContent = on ? '退出净屏' : '净屏';
+  $('#btn-clean').title = on
+    ? '退出净屏（Esc 或 H）'
+    : '藏起所有界面，方便截图录像（Esc 或 H 退出）';
+  if (on) {
+    closeModals();
+    toast('净屏 · Esc 或 H 退出，鼠标移到右上角也行', 1500);
+  }
+}
+$('#btn-clean').onclick = () => setClean(!cleanMode);
 
 // 转屏或改窗口后，重新取景
 world.onResize(() => {
@@ -118,6 +148,7 @@ world.onResize(() => {
 
 world.onTick((t, dt) => {
   for (const isl of islands.values()) isl.update(t, dt, world.camera);
+  courier.update(t, dt, world.camera);
   bridges.update(t, dt);   // 端点贴着岛缘，所以得排在岛屿更新之后
 
   // 专注时锁住这座岛：它上下浮动，镜头跟着浮，不然绕圈会飘
@@ -305,16 +336,25 @@ $('#btn-blueprint').onclick = () => {
 };
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, ms = 2200) {
   const el = $('#toast');
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
 // ── 新增瞬间 ───────────────────────────────────────────
-let form = { islandId: ISLANDS[0].id, emotions: { joy: 1 }, file: null };
+// editingId 不为空时，这张表单改的是一颗已经在岛上的球。
+const lastPick = getLastPick();
+let form = {
+  editingId: null,
+  auto: true,        // 归属交给它自己认；点岛胶囊指定一座就关掉
+
+  islandId: lastPick?.islandId && ISLAND_MAP[lastPick.islandId] ? lastPick.islandId : ISLANDS[0].id,
+  emotions: lastPick?.emotions ? normalize(lastPick.emotions) : { joy: 1 },
+  file: null,
+};
 
 function buildPills() {
   $('#pick-island').innerHTML = ISLANDS.map(d =>
@@ -322,7 +362,7 @@ function buildPills() {
   $('#pick-emotion').innerHTML = EMOTIONS.map(e =>
     `<button class="pill" data-v="${e.id}" style="color:${e.color}"><span>${e.name}</span><b class="pct"></b></button>`).join('');
 
-  bindPills('#pick-island', v => form.islandId = v, () => form.islandId);
+  syncPills = bindPills('#pick-island', v => form.islandId = v, () => form.islandId);
 
   // 情绪是可以叠加的：再点一下就把这种情绪也掺进来，点已选中的取消掉
   $('#pick-emotion').querySelectorAll('.pill').forEach(p => {
@@ -335,11 +375,13 @@ function buildPills() {
   bindWeightDrag();
   paintEmotions();
 }
+let syncPills = () => {};
 function bindPills(sel, set, get) {
   const root = $(sel);
   const sync = () => root.querySelectorAll('.pill').forEach(p => p.classList.toggle('on', p.dataset.v === get()));
   root.querySelectorAll('.pill').forEach(p => { p.onclick = () => { set(p.dataset.v); sync(); }; });
   sync();
+  return sync;
 }
 
 // ── 情绪配比 ───────────────────────────────────────────
@@ -415,10 +457,39 @@ function bindWeightDrag() {
   bar.addEventListener('pointercancel', end);
 }
 
-$('#btn-add').onclick = () => {
-  $('#in-date').value = new Date().toISOString().slice(0, 10);
+// 「＋」不再直接掀起整张表单：先展开速记条，一句话就够的时候不用填六个字段
+$('#btn-add').onclick = () => openQuick();
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+/**
+ * 打开完整表单。不给参数就是新增（岛和情绪沿用上次），
+ * 给一条已有的记忆就是改它 —— 两种情况共用同一张表单和同一条保存路径。
+ */
+function openAdd(m = null, seed = null) {
+  form.editingId = m?.id || null;
+  form.islandId = m?.islandId || focusedId || form.islandId;
+  form.emotions = m ? weightsOf(m) : normalize(form.emotions);
+  form.file = m?.blob ? { kind: m.kind, mime: m.mime, blob: m.blob, thumb: m.thumb } : null;
+
+  $('#add-title').textContent = m ? '改一改这一刻' : '记下这一刻';
+  $('#btn-save').textContent = m ? '保存修改' : '点亮岛屿';
+  $('#in-title').value = m?.title === '无题的一刻' ? '' : (m?.title || seed?.title || '');
+  $('#in-text').value = m?.text || seed?.text || '';
+  $('#in-date').value = m?.date || today();
+
+  if (form.file) {
+    $('#prev-img').src = form.file.thumb;
+    drop.querySelector('.drop-empty').hidden = true;
+    drop.querySelector('.drop-preview').hidden = false;
+  } else {
+    clearFile();
+  }
+  syncPills();
+  paintEmotions();
   openModal('#modal-add');
-};
+  setTimeout(() => $('#in-title').focus(), 60);
+}
 
 // 文件选择 / 拖拽
 const drop = $('#drop'), fileInput = $('#in-file');
@@ -453,51 +524,416 @@ function clearFile() {
 $('#btn-save').onclick = async () => {
   const title = $('#in-title').value.trim();
   const text = $('#in-text').value.trim();
-  if (!title && !text && !form.file) return toast('至少写点什么，或放一张图');
+  const file = form.file;
+  if (!title && !text && !file) return toast('至少写点什么，或放一张图');
 
-  const w = normalize(form.emotions);
+  const prev = form.editingId ? moments.find(x => x.id === form.editingId) : null;
+  await commitMoment(makeMoment({
+    islandId: form.islandId, emotions: form.emotions,
+    title, text, date: $('#in-date').value, file,
+  }, prev), prev);
+
+  closeModals();
+  resetForm();
+  toast(prev ? '改好了' : `${ISLAND_MAP[form.islandId].name} 被点亮了一点`);
+};
+
+/**
+ * 把一份「表单的样子」变成一条能存的记忆。
+ * 传了 base 就是在原地改：id、createdAt 都留着，那颗球还是那颗球。
+ */
+function makeMoment({ islandId, emotions, title, text, date, file }, base = null) {
+  const w = normalize(emotions);
   const ps = parts(w);
-  const m = {
-    id: uid(),
-    islandId: form.islandId,
+  const t = title.trim();
+  return {
+    id: base?.id || uid(),
+    islandId,
     emotions: w,
     emotion: dominant(w),   // 主情绪单独存一份，只读 emotion 的老代码照常能跑
-    title: title || '无题的一刻',
-    text,
-    date: $('#in-date').value || new Date().toISOString().slice(0, 10),
-    createdAt: Date.now(),
-    kind: form.file ? form.file.kind : 'text',
-    mime: form.file ? form.file.mime : '',
-    blob: form.file ? form.file.blob : null,
-    thumb: form.file ? form.file.thumb
-      : textThumb(text, title, ps[0].color, ps[ps.length - 1].color),
+    title: t || '无题的一刻',
+    text: text.trim(),
+    date: date || base?.date || today(),
+    createdAt: base?.createdAt ?? Date.now(),
+    kind: file ? file.kind : 'text',
+    mime: file ? file.mime : '',
+    blob: file ? file.blob : null,
+    // 没有图的记忆，贴图是用文字和情绪色现画的，所以改了字就得重画
+    thumb: file ? file.thumb
+      : textThumb(text.trim(), t, ps[0].color, ps[ps.length - 1].color),
   };
+}
 
-  await addMoment(m);
-  moments.push(m);
+/**
+ * 世界长出一座新岛。
+ *
+ * ISLANDS / ISLAND_MAP 是活的引用，registerIsland 一 push，
+ * 侧栏、图纸、桥、表单里的岛屿列表全都立刻看得见它 —— 不用一处处去通知。
+ * 代价是环上多了一格，所有岛都得挪一格：位置只改目标，挪的动作 Island.update() 缓着做。
+ */
+function growIsland({ name, emoji, motto }) {
+  const used = new Set(ISLANDS.map(d => d.color.toLowerCase()));
+  const color = ISLAND_PALETTE.find(c => !used.has(c.toLowerCase())) || ISLAND_PALETTE[0];
+  const def = { id: `isl-${uid()}`, name, emoji, color, motto, grown: true };
 
-  const isl = islands.get(m.islandId);
-  const mine = moments.filter(x => x.islandId === m.islandId);
-  isl.attach(createOrb(m), mine.length - 1);
-  isl.refresh(mine);
-  isl.pulse();
+  registerIsland(def);
+  saveIsland(def);
+
+  const i = ISLANDS.length - 1;
+  const isl = new Island({ ...def }, i, ISLANDS.length);
+  isl.halo.raycast = isl.label.raycast = () => {};
+  world.scene.add(isl.group);
+  islands.set(def.id, isl);
+
+  // 整圈重排：新来的挤进环里，其他岛让出一格
+  let k = 0;
+  for (const o of islands.values()) o.setSlot(k++, ISLANDS.length);
+
+  bridges.addIsland(def.id);
+  paintHUD();
+  buildPills();
+  return def;
+}
+
+/** 存下来，并让岛上那颗球跟着变。prev 有值就是改，没有就是新长一颗 */
+async function commitMoment(m, prev = null, orb = null) {
+  await addMoment(m);   // put 本身就是 upsert，改和加是同一条路
+  setLastPick(m.islandId, m.emotions);
+  flag.set('mind-islands:seeded', '1');
+
+  if (prev) {
+    const i = moments.findIndex(x => x.id === m.id);
+    if (i >= 0) moments[i] = m; else moments.push(m);
+    renderIsland(prev.islandId);
+    if (m.islandId !== prev.islandId) renderIsland(m.islandId);   // 改岛了，两边都得重排
+  } else {
+    moments.push(m);
+    const isl = islands.get(m.islandId);
+    const mine = moments.filter(x => x.islandId === m.islandId);
+    if (!orb) isl.attach(createOrb(m), mine.length - 1);   // 信使已经把球送到位了，别再造一颗
+    isl.refresh(mine);
+    isl.pulse();
+  }
+
   paintHUD();
   stopPlay();
   timeT = 1;
   paintTimeline();
-  enterFocus(m.islandId);
-
-  closeModals();
-  resetForm();
-  toast(`${ISLAND_MAP[m.islandId].name} 被点亮了一点`);
-};
+  if (focusedId !== m.islandId) enterFocus(m.islandId);
+}
 
 function resetForm() {
+  form.editingId = null;
+  form.file = null;
   $('#in-title').value = '';
   $('#in-text').value = '';
   clearFile();
   // 情绪配比故意不重置：连着记的几条往往情绪相近，省一次重调
 }
+
+// ── 速记：一句话一颗球 ─────────────────────────────────
+// 完整表单问六件事，但绝大多数时候只有一句话要记。
+// 岛和情绪沿用上次（或当前专注的那座岛），敲完回车球就落地了，
+// 剩下的图、日期、情绪配比，事后点开那颗球再补。
+const quick = {
+  root: $('#quick'), input: $('#q-in'), island: $('#q-island'),
+  emo: $('#q-emo'), dot: $('#q-emo .q-dot'), voice: $('#q-voice'),
+  more: $('#q-more'), pop: $('#q-pop'),
+};
+
+const quickOpen = () => !quick.root.hidden;
+
+function paintQuick() {
+  const isl = ISLAND_MAP[form.islandId];
+  const auto = form.auto && hasKey();
+  // 交给它自己认的时候，胶囊上不写岛名 —— 写了就等于替它先答了
+  quick.island.textContent = auto ? '✦ 自动归岛' : `${isl.emoji} ${isl.name}`;
+  quick.island.style.color = auto ? 'var(--accent)' : isl.color;
+  quick.island.title = auto
+    ? '这一刻属于哪座岛，交给它自己认（点这里可以指定）'
+    : '落到哪座岛';
+
+  const ps = parts(form.emotions);
+  quick.dot.style.background = mixHex(form.emotions);
+  quick.dot.style.color = ps[0].color;          // 光晕跟着主情绪走
+  quick.emo.title = `当时是什么情绪 · 现在是 ${ps.map(p => p.name).join(' + ')}`;
+}
+
+function openQuick() {
+  if (focusedId) form.islandId = focusedId;     // 正看着哪座岛，就默认记给它
+  $('#btn-add').hidden = true;
+  quick.root.hidden = false;
+  document.body.classList.add('quick');
+  paintQuick();
+  quick.input.focus();
+}
+
+function closeQuick() {
+  if (listening) recog.stop();
+  closePop();
+  quick.root.hidden = true;
+  $('#btn-add').hidden = false;
+  document.body.classList.remove('quick');
+}
+
+/** 一句话拆成标题和正文：短句整句就是标题，长句在第一个停顿处断开 */
+function splitQuick(s) {
+  const chars = [...s];
+  if (chars.length <= 16) return { title: s, text: '' };
+  const m = s.match(/^([\s\S]{4,18}?)[，。！？；、,.!?;\n]/);
+  return { title: m ? m[1] : chars.slice(0, 16).join(''), text: s };
+}
+
+// 正飞在半路、还没进 moments 的球，按岛计数
+const flights = new Map();
+/** 加减在途数，返回加之前的值 —— 正好是这颗球该坐的那一格 */
+function inFlight(id, d = 0) {
+  const n = flights.get(id) || 0;
+  if (d) flights.set(id, Math.max(0, n + d));
+  return n;
+}
+
+/**
+ * 记一条。球先到中央总部浮着，认出它属于哪座岛，再飞过去。
+ *
+ * 没配 AI（或者你自己指定了岛）就当场定归属，球只是不在总部停留 ——
+ * 「记忆先进总部再分到岛上」本来就是这个世界的设定，不是给 AI 加的动画。
+ */
+async function quickSubmit() {
+  if (listening) recog.stop();
+  const raw = quick.input.value.trim();
+  if (!raw) return closeQuick();
+  quick.input.value = '';
+
+  const auto = form.auto && hasKey();
+  const { title, text } = splitQuick(raw);
+  const guess = { islandId: form.islandId, emotions: form.emotions, title, text };
+
+  // 先造球、先起飞。认出来之前它就在总部上空浮着
+  const orb = createOrb(makeMoment({ ...guess, date: today(), file: null }));
+  const job = courier.send(orb);
+  if (auto) quick.island.textContent = '✦ 认一认…';
+
+  let picked = guess;
+  if (auto) {
+    try {
+      const out = await classify(raw);
+      if (out) {
+        let id = out.islandId;
+        if (id === NEW_ISLAND && out.newIsland) {
+          const born = growIsland(out.newIsland);
+          id = born.id;
+          toast(`这一刻哪座岛都装不下 —— ${born.emoji} ${born.name}升起来了`, 4200);
+        } else if (id === NEW_ISLAND || !ISLAND_MAP[id]) {
+          id = guess.islandId;      // 说要新岛却没起好名字：退回原来那座
+        }
+        picked = {
+          islandId: id,
+          emotions: out.emotions || guess.emotions,
+          title: out.title || title,
+          text,
+        };
+      }
+    } catch (e) {
+      console.warn('[心灵岛屿] 认不出来，先按上次那座放着。', e);
+      toast(`${e.message || '认不出来'} —— 先放在${ISLAND_MAP[guess.islandId].name}`, 4200);
+    }
+  }
+
+  const m = makeMoment({ ...picked, date: today(), file: null });
+  const isl = islands.get(m.islandId);
+
+  // 情绪被改过：飞过去的得是颜色对的那颗球
+  const flying = picked.emotions === guess.emotions ? orb : courier.swap(job, createOrb(m));
+
+  // 前一颗还在飞、还没入库时，座位得把在途的那些也数上，不然两颗球会叠在一格里
+  const seat = moments.filter(x => x.islandId === m.islandId).length + inFlight(m.islandId, +1);
+
+  // 认出来了才知道飞去哪。球飞的这一秒里镜头也跟过去
+  enterFocus(m.islandId);
+  job.flyTo(isl.group.position, () => {
+    inFlight(m.islandId, -1);
+    // 拾取命中的是里面那颗 core，两处的 id 都得对上，否则点了打不开
+    flying.userData.momentId = m.id;
+    if (flying.userData.pick) flying.userData.pick.userData.momentId = m.id;
+    isl.attach(flying, seat);
+    flying.userData.orbit.born = -99;   // 已经飞过来了，不用再演一次从天上掉下来
+    commitMoment(m, null, flying).catch(e => console.error('[心灵岛屿] 存不下这一刻', e));
+    toast(`${ISLAND_MAP[m.islandId].name} 被点亮了一点`);
+  });
+
+  form.islandId = m.islandId;
+  form.emotions = picked.emotions;
+  paintQuick();
+}
+
+/** 从速记条转进完整表单，已经打的字一起带过去 */
+function quickMore() {
+  const raw = quick.input.value.trim();
+  quick.input.value = '';
+  closeQuick();
+  openAdd(null, raw ? splitQuick(raw) : null);
+}
+
+function closePop() { quick.pop.hidden = true; quick.pop.dataset.kind = ''; }
+
+function openPop(kind) {
+  if (!quick.pop.hidden && quick.pop.dataset.kind === kind) return closePop();
+  quick.pop.dataset.kind = kind;
+  quick.pop.hidden = false;
+  quick.island.classList.toggle('on', kind === 'island');
+  quick.emo.classList.toggle('on', kind === 'emotion');
+
+  quick.pop.innerHTML = kind === 'island'
+    ? (hasKey() ? pillHTML('__auto__', '✦ 让它自己认', 'var(--accent)', form.auto) : '') +
+      ISLANDS.map(d => pillHTML(d.id, `${d.emoji} ${d.name}`, d.color, !form.auto && d.id === form.islandId)).join('') +
+      (hasKey() ? '' : '<p class="q-note">想让它自己认岛，先在右上角「AI」里填一个 API key。</p>')
+    : EMOTIONS.map(e => pillHTML(e.id, e.name, e.color, !!form.emotions[e.id])).join('') +
+      '<p class="q-note">点一种就换成它；几种情绪化在一起要调配比，去 <b data-more>完整表单</b>。</p>';
+}
+const pillHTML = (v, label, color, on) =>
+  `<button class="pill${on ? ' on' : ''}" data-v="${v}" style="color:${color}"><span>${label}</span></button>`;
+
+quick.island.onclick = () => openPop('island');
+quick.emo.onclick = () => openPop('emotion');
+quick.more.onclick = quickMore;
+
+quick.pop.onclick = e => {
+  if (e.target.closest('[data-more]')) return quickMore();
+  const b = e.target.closest('.pill');
+  if (!b) return;
+  if (quick.pop.dataset.kind === 'island') {
+    if (b.dataset.v === '__auto__') {
+      form.auto = true;
+    } else {
+      form.auto = false;
+      form.islandId = b.dataset.v;
+      if (focusedId) enterFocus(form.islandId);  // 已经在看某座岛，就顺手飞过去
+    }
+  } else {
+    form.emotions = { [b.dataset.v]: 1 };
+  }
+  paintQuick();
+  closePop();
+  quick.input.focus();
+};
+
+quick.input.onkeydown = e => {
+  if (e.key === 'Enter') { e.preventDefault(); quickSubmit(); }
+};
+
+// ── 语音速记：说一句，也是一颗球 ───────────────────────
+// 打字是理性的，说话是带着情绪的 —— 记一刻这件事本来就更适合说出来。
+//
+// 默认走 Chrome 139+ 的本地识别（processLocally）：音频和转写都不出这台机器，
+// 和「记忆存在本地」是同一条原则。本地包装不上才退到浏览器的在线识别，
+// 退的时候一定要说出来 —— 这句话经过了谁，用户有权知道。
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const VOICE_LANG = document.documentElement.lang || 'zh-CN';
+const SILENCE_MS = 4000;   // 说完停这么久就自动收工，不用再点一次
+
+let recog = null, listening = false, silenceTimer = 0, voiceBase = '';
+
+if (SR) quick.voice.hidden = false;   // Firefox 没有，就当没这个按钮
+
+/** 本地语言包够不够用；不够就问一次要不要装，答案记下来不再问 */
+async function wantLocal() {
+  if (typeof SR.available !== 'function') return false;   // 老浏览器只有云端一条路
+  try {
+    let st = await SR.available({ langs: [VOICE_LANG], processLocally: true });
+    if (st === 'available') return true;
+    if (st === 'downloading') { toast('本地语音包还在下，这次先用在线识别'); return false; }
+    if (st !== 'downloadable') return false;
+
+    if (flag.get('mind-islands:voice-local') === 'no') return false;
+    const ok = await ask({
+      title: '把耳朵装在本机上',
+      body: '装一个本地语音包，<b>约 60MB</b>。装完以后你说的话在这台机器上就地转成文字，' +
+            '<b>音频不会发给任何人</b>。<br><br>' +
+            '现在不装的话，这次会用浏览器自带的在线识别 —— 那条路音频要经过浏览器厂商的服务器。',
+      yes: '装上', no: '这次先在线',
+    });
+    if (!ok) { flag.set('mind-islands:voice-local', 'no'); return false; }
+
+    toast('正在装本地语音包，第一次要等一会儿…', 4000);
+    return await SR.install({ langs: [VOICE_LANG], quality: 'dictation' });
+  } catch (e) {
+    console.warn('[心灵岛屿] 问不到本地语音包的状态，走在线识别。', e);
+    return false;
+  }
+}
+
+function armSilence() {
+  clearTimeout(silenceTimer);
+  silenceTimer = setTimeout(() => listening && recog.stop(), SILENCE_MS);
+}
+
+async function startVoice() {
+  if (!SR || listening) return;
+  const local = await wantLocal();
+
+  recog = new SR();
+  recog.lang = VOICE_LANG;
+  recog.continuous = true;      // 说一整段不会被中途切断
+  recog.interimResults = true;  // 边说边往输入框里落字
+  if ('processLocally' in recog) recog.processLocally = local;
+
+  // 接着已经打的字往下说，不覆盖
+  voiceBase = quick.input.value ? quick.input.value.replace(/\s*$/, '') + ' ' : '';
+
+  recog.onstart = () => {
+    listening = true;
+    quick.voice.classList.add('rec');
+    quick.root.classList.add('listening');
+    quick.input.placeholder = local ? '在听…（这台机器上就地转写）' : '在听…（在线识别）';
+    armSilence();
+  };
+
+  recog.onresult = e => {
+    // continuous 模式下 results 是累积的，整段重建最稳
+    let done = '', saying = '';
+    for (const r of e.results) (r.isFinal ? done += r[0].transcript : saying += r[0].transcript);
+    quick.input.value = (voiceBase + done + saying).trim().slice(0, 80);
+    armSilence();
+  };
+
+  recog.onerror = e => {
+    const said = {
+      'no-speech': '没听见声音',
+      'not-allowed': '浏览器不让用麦克风，去地址栏左边的图标里放行',
+      'service-not-allowed': '这个环境不给用语音识别',
+      'audio-capture': '找不到麦克风',
+      'network': '在线识别连不上网',
+    }[e.error];
+    if (said) toast(said);
+    else if (e.error !== 'aborted') toast(`语音出错了：${e.error}`);
+  };
+
+  recog.onend = stopVoice;
+
+  try { recog.start(); }
+  catch (e) { console.warn('[心灵岛屿] 语音起不来。', e); stopVoice(); }
+}
+
+function stopVoice() {
+  clearTimeout(silenceTimer);
+  listening = false;
+  quick.voice.classList.remove('rec');
+  quick.root.classList.remove('listening');
+  quick.input.placeholder = '一句话，回车就是一颗球…';
+  // 说完把光标交回输入框：看一眼、改个错字，再回车
+  if (quickOpen()) quick.input.focus();
+}
+
+const toggleVoice = () => (listening ? recog.stop() : startVoice());
+quick.voice.onclick = toggleVoice;
+// 点到速记条外面就收起来，但别把「＋」自己的点击也算进去
+addEventListener('pointerdown', e => {
+  if (!quickOpen() || quick.root.contains(e.target)) return;
+  if (document.querySelector('.modal.open')) return;
+  if (quick.input.value.trim()) return closePop();   // 打了一半的字不轻易丢
+  closeQuick();
+});
 
 // ── 查看瞬间 ───────────────────────────────────────────
 let viewingId = null, viewURL = null;
@@ -508,7 +944,7 @@ function openMoment(id) {
   viewingId = id;
 
   const isl = ISLAND_MAP[m.islandId], ps = parts(weightsOf(m));
-  $('#v-title').textContent = m.title;
+  typeInto($('#v-title'), m.title);
   $('#v-meta').innerHTML =
     `<span class="tag" style="color:${isl.color}">${isl.emoji} ${isl.name}</span>` +
     ps.map(p => `<span class="tag" style="color:${p.color}">${p.name}` +
@@ -530,6 +966,14 @@ function openMoment(id) {
   openModal('#modal-view');
 }
 
+// 「改一改」：把这颗球的现状原样铺回表单，改完还是这颗球
+$('#btn-edit').onclick = () => {
+  const m = moments.find(x => x.id === viewingId);
+  if (!m) return;
+  closeModals();
+  openAdd(m);
+};
+
 $('#btn-delete').onclick = async () => {
   if (!viewingId) return;
   const m = moments.find(x => x.id === viewingId);
@@ -550,22 +994,130 @@ function escapeHTML(s) {
 }
 
 // ── 弹窗控制 ───────────────────────────────────────────
+
+/**
+ * 打字机：一个字一个字敲出来，后面跟着方块光标，敲完撤掉。
+ * 标点后面多停一拍 —— 匀速打出来像机器，顿一下才像有人在敲。
+ */
+const typers = new WeakMap();
+function typeInto(el, text, speed = 34) {
+  clearInterval(typers.get(el));
+  const chars = [...String(text)];
+  el.textContent = '';
+  el.classList.add('typing');
+
+  let i = 0, wait = 0;
+  const id = setInterval(() => {
+    if (wait > 0) { wait--; return; }
+    el.textContent += chars[i];
+    if ('，。！？、；：… '.includes(chars[i])) wait = 3;
+    if (++i >= chars.length) {
+      clearInterval(id);
+      typers.delete(el);
+      el.classList.remove('typing');
+    }
+  }, speed);
+  typers.set(el, id);
+}
+
 function openModal(sel) { $(sel).classList.add('open'); }
 function closeModals() {
   document.querySelectorAll('.modal').forEach(m => m.classList.remove('open'));
   const v = $('#v-body').querySelector('video');
   if (v) v.pause();
   viewingId = null;
+  answer(false);   // 关掉就等于「不了」：Esc、点外面、按 × 都算
+}
+
+/**
+ * 问一句。
+ *
+ * 浏览器自带的 confirm 是个灰盒子，和这个世界一点关系都没有 ——
+ * 而且它会把整个页面停住：球停在半空，星星不转了，像世界死了一下。
+ * 换成自己的面板以后，问「要不要放九颗球进来」的时候，那九颗球就摆在上面浮着，
+ * 你是在看着东西做决定，不是在读一行系统提示。
+ *
+ * 关掉即「不了」—— 所以 Promise 一定会落地，不会把调用方挂在那儿。
+ */
+let askResolve = null;
+function answer(v) {
+  const r = askResolve;
+  askResolve = null;
+  if (r) r(v);
+}
+
+function ask({ title, body, yes = '好', no = '不了', orbs = null }) {
+  answer(false);                       // 上一问还挂着就先结掉，别串台
+  typeInto($('#ask-title'), title);
+  $('#ask-body').innerHTML = body;
+  $('#ask-yes').textContent = yes;
+  $('#ask-no').textContent = no;
+
+  const box = $('#ask-orbs');
+  box.hidden = !orbs || !orbs.length;
+  box.innerHTML = orbs ? orbs.map(orbChip).join('') : '';
+
+  openModal('#modal-ask');
+  $('#ask-yes').focus();
+  return new Promise(res => { askResolve = res; });
+}
+
+$('#ask-yes').onclick = () => { const r = askResolve; askResolve = null; closeModals(); r && r(true); };
+$('#ask-no').onclick = closeModals;
+
+/**
+ * 一颗摆在纸上的记忆球。配色跟 3D 里那颗走同一套：
+ * 一种情绪是纯色，几种情绪从上到下化开，主情绪在上 ——
+ * 每种色只在自己权重区间的中点打一个 stop，边界自己糊开，
+ * 硬分界会让球看着像色卡。和 world/memory.js 的 gradientTexture 是同一份算法。
+ */
+function orbChip(m, i) {
+  const w = weightsOf(m);
+  const ps = parts(w);
+  let skin = ps[0].color;
+  if (ps.length > 1) {
+    const stops = [`${ps[0].color} 0%`];
+    let cum = 0;
+    for (const p of ps) {
+      stops.push(`${p.color} ${Math.round(Math.min(1, cum + p.weight / 2) * 100)}%`);
+      cum += p.weight;
+    }
+    stops.push(`${ps[ps.length - 1].color} 100%`);
+    skin = `linear-gradient(180deg, ${stops.join(', ')})`;
+  }
+  const n = parseInt(mixHex(w).slice(1), 16);
+  const halo = `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+  return `<i class="orb" style="--skin:${skin}; --halo:${halo}; --i:${i}"` +
+         ` title="${escapeHTML(m.title)}"><b>${escapeHTML(m.title)}</b></i>`;
 }
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeModals);
 document.querySelectorAll('.modal').forEach(m => {
   m.addEventListener('pointerdown', e => { if (e.target === m) closeModals(); });
 });
 addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
-  const open = document.querySelector('.modal.open');
-  if (open) closeModals();
-  else if (focusedId) exitFocus();
+  const inField = e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]');
+  const modalOpen = document.querySelector('.modal.open');
+
+  if (e.key === 'Escape') {
+    if (modalOpen) closeModals();
+    else if (listening) recog.stop();       // 正在听：先停下来，别把说了一半的话也收走
+    else if (quickOpen()) closeQuick();     // 速记条是有焦点的东西，先收它
+    else if (cleanMode) setClean(false);    // 净屏排在专注模式前面：先还我界面，再谈退不退岛
+    else if (focusedId) exitFocus();
+    return;
+  }
+  // 表单里 Cmd/Ctrl + Enter 直接保存，不用把手挪回鼠标
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && modalOpen?.id === 'modal-add') {
+    e.preventDefault();
+    $('#btn-save').click();
+    return;
+  }
+  if (inField || modalOpen) return;
+
+  // N 唤起速记条，V 直接开口说，H 开关净屏
+  if (e.key === 'n' || e.key === 'N') { e.preventDefault(); openQuick(); }
+  if ((e.key === 'v' || e.key === 'V') && SR) { e.preventDefault(); openQuick(); startVoice(); }
+  if (e.key === 'h' || e.key === 'H') setClean(!cleanMode);
 });
 
 // ── 时间轴：按「事情发生的日期」回放整座世界的生长 ─────
@@ -608,11 +1160,53 @@ function rebuildIndex() {
 }
 
 /** 把世界拨到 t（0..1）那一刻 */
+/**
+ * 换季。传时间轴当前停的那一刻，不传就是今天。
+ * 回放的时候这个函数每帧都被调，所以按「哪一天」设闸 ——
+ * 同一天算出来的季节一模一样，没必要重算 shader 的 uniform。
+ */
+// ── 荒：很久没去的岛，光会淡下去 ─────────────────────
+// 这个世界到现在为止只会长、不会退，但心不是这样的 ——
+// 很久不去的热爱会荒。荒不是惩罚：它只动颜色和光，草木一棵都不少，
+// 而且一条新记忆就能让整座岛亮回来。
+const WITHER_FROM = 30 * 864e5;    // 一个月没有新的，开始褪色
+const WITHER_FULL = 120 * 864e5;   // 四个月，荒透
+
+/** 截至 asOf 这一刻，这座岛荒了多少。空岛不算荒 —— 它还没开始 */
+function witherOf(list, asOf) {
+  if (!list || !list.length) return 0;
+  let last = -Infinity;
+  for (const m of list) { const t = momentTime(m); if (t > last) last = t; }
+  const idle = asOf - last;
+  return Math.max(0, Math.min(1, (idle - WITHER_FROM) / (WITHER_FULL - WITHER_FROM)));
+}
+
+/** 和季节一样跟着时间轴走：回放到那一天，那时荒着的岛就是荒的 */
+function applyWither(asOf = Date.now()) {
+  for (const isl of islands.values()) isl.setWither(witherOf(isl.moments, asOf));
+}
+
+let seasonDay = null, season = null;
+function applySeason(t = Date.now()) {
+  const day = Math.floor(t / 864e5);
+  if (day !== seasonDay) {
+    seasonDay = day;
+    season = seasonAt(t, WORLD.southern);
+  }
+  return season;
+}
+
 function applyTime(t, animate = false) {
   timeT = Math.max(0, Math.min(1, t));
   const r = timeRange();
-  if (!r) return;
+  // 记忆少到拉不出一条时间轴时，季节和荒照样得算 —— 只有一条五年前的记忆，那座岛也是荒的
+  if (!r) { applySeason(); applyWither(); paintCounts(null); return; }
   const cut = r.min + (r.max - r.min) * timeT;
+
+  // 时间轴的右端是「最后一条记忆的日期」，不是今天。
+  // 但停在这一端时按钮写着「现在」—— 那就得是真的现在，
+  // 否则最后一条记忆停在一月，你会永远看见冬天，也永远等不到岛荒。
+  const asOf = timeT > 0.999 ? Math.max(cut, Date.now()) : cut;
 
   // 只有可见的球数真的变了，才去重算材质、成长度和 DOM。
   // 录制时这个函数每帧都被调，不设这道闸会明显掉帧。
@@ -633,12 +1227,29 @@ function applyTime(t, animate = false) {
     }
   }
 
+  applySeason(asOf);
+  applyWither(asOf);
+
   // 进度条是纯样式，每帧改无所谓；文字和计数只在变化时写
   tl.fill.style.width = `${timeT * 100}%`;
   tl.knob.style.left = `${timeT * 100}%`;
-  const ds = fmtDate(cut);
-  if (tl.date.textContent !== ds) tl.date.textContent = ds;
+  const ds = fmtDate(asOf);
+  const withSeason = `${ds} · ${season.name}`;   // 时间轴上带一个季节：日期之外，还知道那天冷不冷
+  if (tl.date.textContent !== withSeason) tl.date.textContent = withSeason;
   if (dirty) paintCounts(timeT < 0.999 ? ds : null);
+}
+
+/**
+ * 荒了的岛在侧栏说的话。说「上一次是三个月前」，不说「三个月没记了」——
+ * 前者是陈述，后者是指责。这个装置不该让人有负罪感。
+ */
+function sinceLast(list) {
+  let last = -Infinity;
+  for (const m of list) { const t = momentTime(m); if (t > last) last = t; }
+  const days = Math.floor((Date.now() - last) / 864e5);
+  if (days >= 365) return `上一次是 ${Math.floor(days / 365)} 年前`;
+  if (days >= 60) return `上一次是 ${Math.round(days / 30)} 个月前`;
+  return `上一次是 ${days} 天前`;
 }
 
 /** 侧栏和顶部的数字：回放时显示「截至那一刻」的数量 */
@@ -649,7 +1260,10 @@ function paintCounts(asOf) {
     const n = isl.moments.length;
     total += n;
     const d = ISLAND_MAP[btn.dataset.id];
-    btn.querySelector('.ct').textContent = n ? `${n} 个瞬间` : (asOf ? '还没有故事' : d.motto);
+    const ago = n && isl.wither > 0.08 ? sinceLast(isl.moments) : null;
+    btn.classList.toggle('faded', !!ago);
+    btn.querySelector('.ct').textContent =
+      ago || (n ? `${n} 个瞬间` : (asOf ? '还没有故事' : d.motto));
   }
   const nb = bridges.recount();
   const bt = nb ? ` · ${nb} 条路` : '';
@@ -922,8 +1536,81 @@ async function seedSamples() {
   renderAll();
 }
 
+/**
+ * 配「让它自己认岛」。三家的 key 都存在本机，请求从浏览器直连服务商 ——
+ * 所以这套只适合自己用；要发给别人，key 得挪到一层后端代理后面去。
+ */
+let aiDraft = null;
+
+$('#btn-ai').onclick = () => {
+  aiDraft = getConfig();
+  paintAIForm();
+  openModal('#modal-ai');
+};
+
+function paintAIForm() {
+  const p = providerById(aiDraft.provider);
+  $('#ai-provider').innerHTML = PROVIDERS.map(d =>
+    `<button class="pill${d.id === p.id ? ' on' : ''}" data-v="${d.id}" style="color:var(--accent)">` +
+    `<span>${d.name}</span></button>`).join('');
+  $('#ai-provider').querySelectorAll('.pill').forEach(b => {
+    b.onclick = () => {
+      const next = providerById(b.dataset.v);
+      // 换了一家，模型名跟着换成那家的默认（自己改过的除外）
+      if (aiDraft.model === providerById(aiDraft.provider).model) aiDraft.model = next.model;
+      aiDraft.provider = next.id;
+      aiDraft.key = '';        // 一家的 key 在另一家不好使，别留着让人以为还配着
+      $('#ai-key').value = '';
+      paintAIForm();
+    };
+  });
+  $('#ai-where').textContent = `在 ${p.where} 拿`;
+  $('#ai-key').value = aiDraft.key;
+  $('#ai-model').value = aiDraft.model;
+}
+
+$('#btn-ai-save').onclick = () => {
+  const key = $('#ai-key').value.trim();
+  if (!key) return toast('先粘一个 key');
+  setConfig({
+    provider: aiDraft.provider,
+    key,
+    model: $('#ai-model').value.trim() || providerById(aiDraft.provider).model,
+  });
+  paintAI();
+  paintQuick();
+  closeModals();
+  toast('好了 —— 往后记一条，它自己认岛');
+};
+
+$('#btn-ai-clear').onclick = () => {
+  setConfig(null);
+  paintAI();
+  paintQuick();
+  closeModals();
+  toast('已经删掉了，回到自己选岛');
+};
+
+function paintAI() {
+  const on = hasKey();
+  $('#btn-ai').textContent = on ? 'AI ✦' : 'AI';
+  $('#btn-ai').style.color = on ? 'var(--accent)' : '';
+  $('#btn-ai').title = on
+    ? `${providerById(getConfig().provider).name} 正在替你认岛`
+    : '让它自己认岛：配一个 API key';
+}
+
 $('#btn-sample').onclick = async () => {
-  if (moments.length && !confirm('会在现有记忆上追加 9 条示例，继续吗？')) return;
+  const preview = SAMPLES.map(([islandId, emo, title]) => ({ islandId, emotions: toWeights(emo), title }));
+  const ok = await ask({
+    title: '放九颗球进来',
+    orbs: preview,
+    body: moments.length
+      ? `这九个瞬间会<b>加在</b>你现有的 ${moments.length} 条记忆上，分头飞去五座岛。原来的一条都不动。`
+      : '九个瞬间，分头飞去五座岛 —— 先有点东西可看，你再往上写自己的。',
+    yes: '放进来', no: '不了',
+  });
+  if (!ok) return;
   await seedSamples();
   toast('示例记忆已注入');
 };
@@ -983,6 +1670,10 @@ if (import.meta.env.DEV) {
     const first = ISLANDS.find(d => moments.some(m => m.islandId === d.id)) || ISLANDS[0];
     enterFocus(first.id);
   }
+
+  applySeason();   // 开局按今天上色；之后交给时间轴
+  applyWither();
+  paintAI();
 
   // 开局就该架好的桥先标记掉，不然一进来弹一串「架起了桥」
   bridges.recount();

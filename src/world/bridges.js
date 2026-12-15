@@ -143,6 +143,19 @@ export class Bridges {
     this._pts = Array.from({ length: SEG + 1 }, () => new THREE.Vector3());
   }
 
+  /**
+   * 世界长出一座新岛：给它和每一座老岛都补一条路。
+   * 类型仍然按下标定死，所以同一对岛通的永远是同一种东西。
+   */
+  addIsland(id) {
+    if (!this.islands.has(id)) return;
+    const others = [...this.islands.keys()].filter(x => x !== id);
+    const base = this.links.length;
+    others.forEach((other, k) => {
+      this.links.push(this.makeLink(other, id, TYPES[(base + k * 3) % TYPES.length]));
+    });
+  }
+
   /** 一条沿曲线铺开的带子：SEG+1 个截面，每个两个顶点，拓扑固定只更新位置 */
   makeDeck(color) {
     const n = SEG + 1;

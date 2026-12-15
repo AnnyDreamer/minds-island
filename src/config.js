@@ -16,6 +16,28 @@ export const EMOTIONS = [
 ];
 
 export const ISLAND_MAP  = Object.fromEntries(ISLANDS.map(i => [i.id, i]));
+
+/**
+ * 上面那五座是开箱就有的。但人会长出新的领域 ——
+ * 一条记忆哪座岛都不属于的时候，这个世界该多一座岛，而不是把它硬塞进去。
+ *
+ * ISLANDS 和 ISLAND_MAP 都是活的引用：push 进去，所有 import 它们的地方立刻看得见。
+ */
+export function registerIsland(def) {
+  if (!def || !def.id || ISLAND_MAP[def.id]) return ISLAND_MAP[def.id] || null;
+  ISLANDS.push(def);
+  ISLAND_MAP[def.id] = def;
+  return def;
+}
+
+export const isBuiltin = id => BUILTIN_IDS.has(id);
+const BUILTIN_IDS = new Set(ISLANDS.map(i => i.id));
+
+// 新岛的配色从这儿按顺序取，都挑过和上面五座拉得开的色相
+export const ISLAND_PALETTE = [
+  '#ec7fb0', '#4fd8d0', '#ecd34e', '#ff9d7a',
+  '#a8e05f', '#7f9cf5', '#e0705f', '#5fd8a0',
+];
 export const EMOTION_MAP = Object.fromEntries(EMOTIONS.map(e => [e.id, e]));
 
 // 世界参数
@@ -25,4 +47,5 @@ export const WORLD = {
   orbRingStep: 0.62,   // 每满一圈，下一圈往外推这么多
   orbPerRing: 8,       // 最内圈放几颗
   orbRingGrow: 4,      // 外圈周长更长，每往外一圈多放几颗
+  southern: false,     // 在南半球就改成 true，秋天会落回三四月
 };

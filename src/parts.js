@@ -10,6 +10,7 @@ import { PARTS, liftSpinner } from './world/buildings.js';
 
 // 零件的中文名，只在这一页用，不进主程序
 const NAMES = {
+  santa: '圣诞老人', christmasTree: '圣诞树', presents: '礼物堆',
   fence: '栅栏', bench: '长椅', lamp: '路灯', tent: '帐篷', hut: '小屋',
   swing: '秋千', seesaw: '跷跷板', banner: '彩旗', bridge: '小桥', windmill: '风车',
   tower: '瞭望塔', treehouse: '树屋', pier: '码头', arch: '拱门', campfire: '篝火',

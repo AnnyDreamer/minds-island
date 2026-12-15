@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>心灵岛屿 · 桌面陪伴</title>
+  <style>
+    body { margin: 0; overflow: hidden; user-select: none; }
+    canvas { display: block; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+    aside { position:absolute; left:50%; bottom:5%; transform:translateX(-50%); white-space:nowrap;
+      background:#182337e6; color:#ffefd5; font:12px system-ui; border:1px solid #fff3;
+      padding:6px 12px; border-radius:20px; pointer-events:none; opacity:0; transition:opacity .3s; }
+    aside.show { opacity:1; }
+  </style>
+</head>
+<body>
+  <canvas aria-label="拖动小岛移动，双击展开，右键打开菜单"></canvas>
+  <aside>双击展开 · 右键设置</aside>
+  <script type="module" src="./island.js"></script>
+</body>
+</html>

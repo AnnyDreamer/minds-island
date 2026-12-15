@@ -5,7 +5,15 @@
   --line: rgba(255, 255, 255, .12);
   --glass: rgba(12, 16, 34, .72);
   --accent: #ffd166;
+
+  /* 弹窗比 HUD 厚一层：同样是玻璃，但压得更暗、糊得更狠 ——
+     一块从星空里托起来的板子，不是一张压在上面的纸。 */
+  --pane: rgba(10, 13, 30, .78);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --serif: "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", Georgia, serif;
+  --sans: system-ui, -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
 }
+
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body {
@@ -39,17 +47,32 @@ button { font: inherit; cursor: pointer; border: 0; background: none; color: inh
   padding: 18px 22px; pointer-events: none;
 }
 #hud-top > * { pointer-events: auto; }
-.brand { display: flex; align-items: center; gap: 12px; }
+/* 整套界面只有一种材料：毛玻璃 —— 冷的、透的、圆的，和背后那片星空是一路人。
+   HUD 是悬在世界上的仪表，弹窗是被端到你面前的那一块，差别只在厚度。
+   曾经把弹窗做成一段胶片：暖棕的底、奶油色的字、齿孔、颗粒 ——
+   单看好看，放进银河系里就是两个世界的东西，撤了。
+   留下来的只有那套字：名字走衬线，数字走等宽 + 拉开的字距，说明文字走无衬线。 */
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .brand-dot {
   width: 10px; height: 10px; border-radius: 50%; background: var(--accent);
   box-shadow: 0 0 14px 3px rgba(255, 209, 102, .55);
 }
-.brand h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: .04em; }
-.brand p { margin: 0; font-size: 12px; color: var(--muted); }
-.top-actions { display: flex; gap: 8px; }
+.brand > div { min-width: 0; }
+.brand h1 {
+  margin: 0; font: 600 17px/1.25 var(--serif); letter-spacing: .12em; color: var(--ink);
+}
+.brand p {
+  margin: 2px 0 0; font: 400 10.5px/1 var(--mono); letter-spacing: .16em;
+  color: var(--muted); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* flex: none —— 不加的话窄窗口里按钮会被挤到「图 / 纸」竖着排 */
+.top-actions { display: flex; gap: 7px; flex: none; }
 
 button.ghost {
-  padding: 7px 14px; border-radius: 999px; font-size: 13px;
+  flex: none; white-space: nowrap;
+  padding: 8px 13px; border-radius: 999px;
+  font: 400 11px/1 var(--mono); letter-spacing: .14em;
   border: 1px solid var(--line); background: var(--glass);
   color: var(--muted); backdrop-filter: blur(12px); transition: .18s;
 }
@@ -61,22 +84,53 @@ button.ghost:hover { color: var(--ink); border-color: rgba(255, 255, 255, .3); }
   display: flex; flex-direction: column; gap: 8px;
 }
 .isl {
-  display: flex; align-items: center; gap: 10px; width: 178px;
-  padding: 9px 12px; border-radius: 13px; text-align: left;
+  display: flex; align-items: center; gap: 11px; width: 182px;
+  padding: 9px 13px; border-radius: 13px; text-align: left;
   border: 1px solid var(--line); background: var(--glass);
   backdrop-filter: blur(12px); transition: .18s;
 }
 .isl:hover { transform: translateX(4px); border-color: rgba(255, 255, 255, .28); }
 .isl.on { border-color: currentColor; }
 .isl .swatch { width: 8px; height: 26px; border-radius: 4px; flex: none; background: currentColor; box-shadow: 0 0 12px currentColor; }
-.isl .nm { font-size: 13px; color: var(--ink); font-weight: 550; }
-.isl .ct { font-size: 11px; color: var(--muted); }
+.isl .nm { font: 550 13px/1.35 var(--serif); color: var(--ink); letter-spacing: .04em; }
+/* 「117 个瞬间」「上一次是 5 年前」—— 这行有数字，走等宽 */
+.isl .ct {
+  font: 400 10.5px/1.7 var(--mono); letter-spacing: .06em; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+/* 荒着的岛：色块的光收回去一点，人一眼能扫出「这座最近没人来」。
+   只是暗下去，不加红点不加感叹号 —— 它是提醒，不是待办事项。 */
+.isl.faded .swatch { box-shadow: none; opacity: .45; }
+.isl.faded .nm { color: var(--muted); }
+.isl.faded .ct { opacity: .8; }
 
 #hint {
   position: fixed; bottom: 78px; left: 50%; transform: translateX(-50%); z-index: 10;
-  font-size: 12px; color: var(--muted); letter-spacing: .05em;
-  background: var(--glass); padding: 7px 16px; border-radius: 999px;
+  font: 400 10.5px/1 var(--mono); color: var(--muted); letter-spacing: .14em;
+  background: var(--glass); padding: 9px 16px; border-radius: 999px;
   border: 1px solid var(--line); backdrop-filter: blur(12px);
+}
+
+/* ── 净屏：把所有 HUD 淡出，只留画面，方便截图和录屏 ── */
+#hud-top .brand, #hud-islands, #hint, #timeline, #btn-add, #quick, .top-actions > button {
+  transition: opacity .35s ease;
+}
+body.clean #hud-top .brand,
+body.clean #hud-islands,
+body.clean #hint,
+body.clean #timeline,
+body.clean #btn-add,
+body.clean #quick,
+body.clean .top-actions > button:not(#btn-clean) {
+  opacity: 0; pointer-events: none;
+}
+/* 退出用的那颗按钮留着，但全透明 —— 截图里干干净净，鼠标挪到右上角才显形 */
+body.clean #btn-clean { opacity: 0; }
+body.clean #btn-clean:hover,
+body.clean #btn-clean:focus-visible { opacity: 1; }
+/* 触屏没有 hover，给它留一道影子，不然退不出来 */
+@media (hover: none) {
+  body.clean #btn-clean { opacity: .16; }
 }
 
 /* ── 时间轴 ── */
@@ -100,8 +154,11 @@ button.ghost:hover { color: var(--ink); border-color: rgba(255, 255, 255, .3); }
 }
 #tl-play:hover { color: var(--ink); border-color: rgba(255,255,255,.35); }
 #tl-play.on { color: #1a1405; background: var(--accent); border-color: transparent; }
-#tl-now { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); }
-#tl-now:hover { color: var(--ink); }
+#tl-now {
+  font: 400 10px/1 var(--mono); letter-spacing: .16em;
+  padding: 8px 12px; border-radius: 999px; border: 1px solid var(--line);
+}
+#tl-now:hover { color: var(--ink); border-color: rgba(255,255,255,.35); }
 
 #tl-rec {
   flex: none; width: 30px; height: 30px; border-radius: 50%;
@@ -134,49 +191,207 @@ button.ghost:hover { color: var(--ink); border-color: rgba(255, 255, 255, .3); }
   border-radius: 50%; background: #fff; box-shadow: 0 0 12px rgba(255,209,102,.7);
   pointer-events: none;
 }
+/* 日期是一串数字，走等宽 —— 拖时间轴时数字不跳 */
 #tl-date {
-  flex: none; width: 88px; text-align: right; font-size: 12px;
+  flex: none; width: 128px; text-align: right;
+  font: 400 11px/1 var(--mono); letter-spacing: .06em;
   color: var(--muted); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden;
 }
 
+/* 速记条收起来时的样子 */
 #btn-add {
   position: fixed; right: 24px; bottom: 24px; z-index: 10;
-  padding: 13px 22px; border-radius: 999px; font-size: 14px; font-weight: 600;
-  color: #1a1405; background: linear-gradient(135deg, #ffe08a, #ffbe4d);
-  box-shadow: 0 10px 30px rgba(255, 190, 77, .3); transition: .2s;
+  padding: 12px 20px; border-radius: 999px;
+  font: 500 11px/1 var(--mono); letter-spacing: .18em;
+  color: #1a1405; background: var(--accent);
+  box-shadow: 0 10px 30px rgba(255, 209, 102, .26);
+  transition: .18s;
 }
-#btn-add:hover { transform: translateY(-2px); box-shadow: 0 14px 38px rgba(255, 190, 77, .42); }
-#btn-add .ico { margin-right: 5px; }
+#btn-add:hover {
+  transform: translateY(-2px); background: #ffdc8a;
+  box-shadow: 0 14px 38px rgba(255, 209, 102, .38);
+}
+#btn-add .ico { margin-right: 7px; }
+#btn-add[hidden] { display: none; }
+
+/* ── 速记条：展开在「记下这一刻」原来的位置上 ── */
+/* 速记条：「记下这一刻」那颗药丸原地摊开成一条 —— 同一块玻璃，长长了。 */
+#quick {
+  position: fixed; right: 24px; bottom: 24px; z-index: 14;
+  display: flex; align-items: center; gap: 7px;
+  width: min(460px, calc(100vw - 48px));
+  padding: 9px 10px; border-radius: 22px;
+  background: var(--glass); border: 1px solid var(--line);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, .5);
+  animation: quick-in .22s cubic-bezier(.2, .9, .3, 1);
+}
+#quick[hidden] { display: none; }
+@keyframes quick-in { from { transform: translateY(10px) scaleX(.86); opacity: 0; } }
+
+/* 展开时时间轴让位，收起就回来 —— 速记本来就是个短暂动作 */
+body.quick #timeline { opacity: 0; pointer-events: none; }
+body.quick #hint { opacity: 0; }
+
+/* 写的是一句话，所以用衬线 —— 这一行字是内容，不是控件 */
+#q-in {
+  flex: 1; min-width: 0; padding: 6px 6px; border: 0; background: none;
+  color: var(--ink); font: 15px/1.6 var(--serif); letter-spacing: .02em;
+  outline: none; caret-color: var(--accent);
+}
+#q-in::placeholder { color: var(--muted); opacity: .75; font-size: 14px; }
+
+.q-chip {
+  flex: none; height: 32px; padding: 0 12px; border-radius: 999px;
+  font: 400 11px/1 var(--mono); letter-spacing: .08em;
+  color: var(--muted); white-space: nowrap;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, .04);
+  display: flex; align-items: center; gap: 6px; transition: .16s;
+}
+.q-chip:hover { color: var(--ink); border-color: rgba(255, 255, 255, .3); }
+.q-chip.on { border-color: rgba(255, 209, 102, .55); color: var(--ink); }
+.q-emo { width: 32px; padding: 0; justify-content: center; }
+.q-voice { width: 32px; padding: 0; justify-content: center; }
+.q-voice[hidden] { display: none; }
+/* 在听的时候：按钮亮起来跟着呼吸，输入框透一点暖光 —— 让人知道现在说的话正被接住 */
+.q-voice.rec {
+  color: #ff8b80; border-color: rgba(255, 139, 128, .55);
+  background: rgba(255, 139, 128, .14);
+}
+.q-voice.rec svg { animation: mic-pulse 1.15s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { opacity: .4; transform: scale(.88); } }
+#quick.listening { border-color: rgba(255, 139, 128, .5); box-shadow: 0 0 0 1px rgba(255, 139, 128, .22), 0 18px 46px rgba(0, 0, 0, .5); }
+@media (prefers-reduced-motion: reduce) {
+  .q-voice.rec svg { animation: none; opacity: .75; }
+}
+.q-dot {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 10px 1px currentColor;
+}
+
+/* 岛 / 情绪的小面板，贴着速记条往上弹 */
+.q-pop {
+  position: absolute; bottom: calc(100% + 9px); left: 0; right: 0;
+  padding: 11px; border-radius: 16px;
+  background: var(--glass); border: 1px solid var(--line);
+  backdrop-filter: blur(14px); box-shadow: 0 20px 50px rgba(0, 0, 0, .55);
+  display: flex; flex-wrap: wrap; gap: 7px;
+  animation: quick-in .16s ease;
+}
+.q-pop .pill { font-size: 12px; }
+.q-pop[hidden] { display: none; }
+.q-pop .q-note {
+  width: 100%; margin: 3px 0 0; font: 11px/1.75 var(--sans); color: var(--muted);
+}
+.q-pop .q-note b { color: var(--accent); font-weight: 500; cursor: pointer; }
+.q-pop .q-note b:hover { text-decoration: underline; }
+
+@media (max-width: 700px) {
+  #quick { left: 16px; right: 16px; width: auto; bottom: 16px; }
+}
 
 /* ── 弹窗 ── */
 .modal {
   position: fixed; inset: 0; z-index: 50; display: none;
   align-items: center; justify-content: center; padding: 24px;
-  background: rgba(3, 4, 12, .62); backdrop-filter: blur(6px);
+  background: radial-gradient(60% 60% at 50% 50%, rgba(6, 5, 12, .55), rgba(2, 2, 6, .84));
+  backdrop-filter: blur(7px) saturate(.7);
 }
 .modal.open { display: flex; }
+/* ── 一块从星空里托起来的玻璃 ──
+   和 HUD 同一种材料，只是压得更暗、糊得更狠 ——
+   HUD 是悬在世界上的仪表，这一块是被端到你面前的那块。
+   上缘一道高光，是玻璃的厚度接住了背后的星光。 */
 .modal-card {
-  width: min(520px, 100%); max-height: 88vh; overflow: auto;
-  background: linear-gradient(180deg, rgba(20, 25, 50, .96), rgba(11, 14, 30, .96));
-  border: 1px solid var(--line); border-radius: 20px; padding: 22px;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, .6);
-  animation: pop .22s ease;
+  position: relative;
+  width: min(540px, 100%); max-height: 88vh; overflow: hidden auto;
+  color: var(--ink);
+  background:
+    linear-gradient(rgba(255, 255, 255, .05), rgba(255, 255, 255, 0) 140px),
+    var(--pane);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 26px 26px 24px;
+  backdrop-filter: blur(22px) saturate(1.15);
+  box-shadow:
+    0 30px 80px rgba(0, 0, 0, .6),
+    inset 0 1px 0 rgba(255, 255, 255, .09);   /* 玻璃上缘的那道亮边 */
+  animation: pane-in .24s cubic-bezier(.2, .9, .3, 1);
+  scrollbar-width: none;
 }
-.modal-card.view { width: min(620px, 100%); }
-@keyframes pop { from { transform: translateY(12px) scale(.98); opacity: 0; } }
-.modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
-.modal-head h2 { margin: 0; font-size: 17px; font-weight: 650; }
-.close { font-size: 24px; line-height: 1; color: var(--muted); padding: 0 4px; }
-.close:hover { color: var(--ink); }
+.modal-card::-webkit-scrollbar { display: none; }
+.modal-card.view { width: min(640px, 100%); }
+/* 打字机：标题一个字一个字敲出来，末尾跟着一个方块光标。
+   敲完光标就撤 —— 一直闪着会变成一个等输入的地方，那不是标题该有的样子。 */
+.typing::after {
+  content: '▌'; margin-left: 2px; color: var(--accent);
+  animation: caret .62s steps(1) infinite;
+}
+@keyframes caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .typing::after { animation: none; } }
 
-.field { margin-bottom: 16px; }
-.field > label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
-input[type=text], input[type=date], textarea {
-  width: 100%; padding: 10px 13px; border-radius: 11px; resize: vertical;
-  background: rgba(255, 255, 255, .05); border: 1px solid var(--line);
-  color: var(--ink); font: inherit; outline: none; transition: .15s;
+@keyframes pane-in {
+  from { transform: translateY(12px) scale(.97); opacity: 0; }   /* 从下面托上来 */
 }
-input:focus, textarea:focus { border-color: rgba(255, 209, 102, .55); background: rgba(255, 255, 255, .08); }
+
+/* 标题上面那行小字：一个一直在的坐标，告诉你这块玻璃是从哪儿端出来的 */
+.modal-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 14px; margin-bottom: 16px;
+  border-bottom: 1px solid var(--line); padding-bottom: 12px;
+}
+.modal-head h2 {
+  margin: 0; font: 600 19px/1.3 var(--serif); letter-spacing: .06em;
+  color: var(--ink);
+}
+.modal-head { position: relative; padding-top: 15px; }
+.modal-head::before {
+  content: 'MIND ISLANDS ▸'; position: absolute; top: 0; left: 0;
+  font: 400 9px/1 var(--mono); letter-spacing: .3em; color: var(--muted);
+}
+/* 关闭键不在标题行里 —— 它是 .modal-card 的直接子元素，钉在右上角跟着滚。
+   选完图纸不该还要滚回顶部才关得掉。
+
+   float + 负的下边距：浮起来靠到右上角，再把自己的高度抵消掉，
+   底下那条标题分割线才不会被它顶得缩进来。 */
+.close {
+  position: sticky; top: 2px; z-index: 3;
+  float: right; margin: -2px -6px -34px 12px;
+  width: 34px; height: 34px; display: grid; place-items: center;
+  font: 300 22px/1 var(--mono); color: var(--muted);
+  border-radius: 50%;
+  /* 一圈化开的暗底：滚到文字上面时还认得出，但不是一块硬边的板 */
+  background: radial-gradient(closest-side, rgba(8, 10, 24, .9), rgba(8, 10, 24, 0) 98%);
+  transition: color .16s;
+}
+.close:hover { color: var(--accent); }
+
+/* 表单：标签走等宽小字，输入框只有一条底线 —— 玻璃上不该再压一个框 */
+.field { margin-bottom: 17px; }
+.field > label {
+  display: block; margin-bottom: 7px;
+  font: 400 10px/1.4 var(--mono); letter-spacing: .24em;
+  color: var(--muted); text-transform: uppercase;
+}
+/* 只作用在弹窗里 —— 速记条有自己的一套，别把它也拉进来 */
+.modal input[type=text], .modal input[type=date],
+.modal input[type=password], .modal textarea {
+  width: 100%; padding: 7px 2px; resize: vertical;
+  background: transparent; border: 0;
+  border-bottom: 1px solid var(--line); border-radius: 0;
+  color: var(--ink); font: 15px/1.7 var(--serif);
+  outline: none; transition: border-color .18s;
+}
+.modal textarea { font-size: 14px; }
+.modal input::placeholder, .modal textarea::placeholder { color: rgba(154, 163, 199, .7); }
+.modal input:focus, .modal textarea:focus {
+  border-bottom-color: var(--accent);
+  background: linear-gradient(180deg, transparent 72%, rgba(255, 209, 102, .08));
+}
+.modal input[type=date] { font-family: var(--mono); font-size: 13px; letter-spacing: .06em; }
+/* Safari 的日期控件默认是浅色的，暗底上会突兀 */
+.modal input[type=date]::-webkit-calendar-picker-indicator { filter: invert(.75); }
 textarea { margin-bottom: 10px; }
 
 .pills { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -194,8 +409,8 @@ textarea { margin-bottom: 10px; }
 
 /* 情绪配比条：拖分界调比例。这条色带就是记忆球外壳待会儿的样子 */
 .emo-bar {
-  position: relative; height: 34px; margin-top: 10px;
-  border-radius: 9px; overflow: hidden; touch-action: none;
+  position: relative; height: 32px; margin-top: 10px;
+  border-radius: 1px; overflow: hidden; touch-action: none;
   border: 1px solid var(--line);
 }
 .emo-seg {
@@ -204,8 +419,8 @@ textarea { margin-bottom: 10px; }
   overflow: hidden; transition: none;
 }
 .emo-seg em {
-  font-style: normal; font-size: 12px; font-weight: 600;
-  color: #0b0d1a; opacity: .8; white-space: nowrap;
+  font: 500 10px/1 var(--mono); font-style: normal; letter-spacing: .16em;
+  color: #0b0d1a; opacity: .82; white-space: nowrap;
 }
 .emo-grip {
   position: absolute; top: 0; bottom: 0; width: 14px; margin-left: -7px;
@@ -217,32 +432,131 @@ textarea { margin-bottom: 10px; }
 }
 .emo-grip:hover::after { background: rgba(11, 13, 26, .9); }
 
+/* 还没放东西进去的那一块 */
 .drop {
-  border: 1.5px dashed var(--line); border-radius: 14px; padding: 20px;
+  border: 1px dashed var(--line); border-radius: 12px; padding: 20px;
   text-align: center; color: var(--muted); cursor: pointer; transition: .18s;
+  background: rgba(0, 0, 0, .18);
 }
-.drop:hover, .drop.over { border-color: rgba(255, 209, 102, .6); background: rgba(255, 209, 102, .05); color: var(--ink); }
-.drop-empty { display: flex; flex-direction: column; gap: 8px; align-items: center; font-size: 13px; }
-.drop-icon { font-size: 26px; }
-.drop-preview img { max-height: 160px; border-radius: 10px; display: block; margin: 0 auto 10px; }
-.drop-preview button { font-size: 12px; color: var(--muted); text-decoration: underline; }
+.drop:hover, .drop.over {
+  border-color: rgba(255, 209, 102, .55); background: rgba(255, 209, 102, .07);
+  color: var(--ink);
+}
+.drop-empty {
+  display: flex; flex-direction: column; gap: 8px; align-items: center;
+  font: 400 10px/1.6 var(--mono); letter-spacing: .16em;
+}
+.drop-icon { font-size: 24px; opacity: .75; }
+.drop-preview img {
+  max-height: 170px; border-radius: 10px; display: block; margin: 0 auto 10px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .7), 0 6px 20px rgba(0, 0, 0, .45);
+}
+.drop-preview button {
+  font: 400 10px/1 var(--mono); letter-spacing: .18em; color: var(--muted);
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.drop-preview button:hover { color: var(--accent); }
 
-.modal-foot { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
+.modal-foot {
+  display: flex; gap: 9px; justify-content: flex-end; align-items: center;
+  margin-top: 22px; padding-top: 15px; border-top: 1px solid var(--line);
+}
+.modal-foot button {
+  font: 500 11px/1 var(--mono); letter-spacing: .18em;
+  padding: 11px 20px; border-radius: 999px; transition: .16s;
+}
+.modal-foot .ghost {
+  background: transparent; border: 1px solid var(--line);
+  color: var(--muted); backdrop-filter: none;
+}
+.modal-foot .ghost:hover { color: var(--ink); border-color: var(--muted); }
 button.primary {
-  padding: 10px 22px; border-radius: 999px; font-weight: 600; color: #1a1405;
-  background: linear-gradient(135deg, #ffe08a, #ffbe4d);
+  color: #1a1405; background: var(--accent);
+  box-shadow: 0 8px 24px rgba(255, 209, 102, .24);
 }
-button.primary:disabled { opacity: .5; cursor: not-allowed; }
+button.primary:hover { background: #ffdc8a; }
+button.primary:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
 button.danger {
-  padding: 10px 18px; border-radius: 999px; font-size: 13px;
-  color: #ff8b80; border: 1px solid rgba(255, 139, 128, .3); margin-right: auto;
+  color: #ff8b80; border: 1px solid rgba(255, 139, 128, .3);
+  background: transparent; margin-right: auto;
 }
-button.danger:hover { background: rgba(255, 139, 128, .1); }
+button.danger:hover { background: rgba(255, 139, 128, .12); border-color: rgba(255, 139, 128, .55); }
 
-.meta { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-bottom: 14px; }
-.meta .tag { padding: 4px 11px; border-radius: 999px; border: 1px solid currentColor; }
-.v-body img, .v-body video { width: 100%; border-radius: 14px; display: block; background: #000; }
-.v-body p { white-space: pre-wrap; line-height: 1.8; color: #dfe4ff; margin: 0; }
+/* ── 问一句 ──
+   会发光的记忆球坐在这块玻璃上。要放进来的就是这些，
+   看着东西做决定，比读一行「继续吗？」强。 */
+.modal-card.ask { width: min(470px, 100%); }
+.orbs {
+  display: flex; flex-wrap: wrap; justify-content: center;
+  gap: 32px 22px; padding: 28px 6px 24px;
+}
+.orb {
+  position: relative; width: 36px; height: 36px; border-radius: 50%;
+  background: var(--skin);
+  box-shadow:
+    0 0 14px 1px rgba(var(--halo), .55),
+    0 0 34px 7px rgba(var(--halo), .2),
+    inset -5px -7px 15px rgba(0, 0, 0, .55),
+    inset 4px 5px 13px rgba(255, 255, 255, .18);
+  animation: orb-bob 4.6s ease-in-out infinite;
+  animation-delay: calc(var(--i) * -.61s);
+}
+/* 光洒在玻璃上的那一摊 —— 球是坐在上面的，不是贴上去的 */
+.orb::before {
+  content: ''; position: absolute; left: -70%; right: -70%; top: 84%; height: 22px;
+  border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(var(--halo), .3), rgba(var(--halo), 0));
+}
+/* 高光在左上，和世界里那盏灯同一个方向 */
+.orb::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 34% 27%, rgba(255, 255, 255, .6), rgba(255, 255, 255, 0) 44%);
+}
+@keyframes orb-bob { 50% { transform: translateY(-6px); } }
+/* 标题平时收着 —— 九个标题一起摆出来就成了一张清单，那就不是让你看球的了 */
+.orb b {
+  position: absolute; left: 50%; top: calc(100% + 10px); transform: translateX(-50%);
+  white-space: nowrap; font: 400 10px/1 var(--mono); letter-spacing: .08em;
+  color: var(--ink); opacity: 0; transition: opacity .16s; pointer-events: none;
+}
+.orb:hover b { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .orb { animation: none; }
+}
+/* 说明文字走无衬线。整段中文衬线读起来就是古籍 ——
+   衬线在这套界面里只留给「名字」和「你自己写下来的话」。 */
+.ask-body {
+  margin: 6px 0 0; font: 13px/1.9 var(--sans); color: var(--muted);
+}
+.ask-body b { color: var(--ink); font-weight: 600; }
+
+.modal .pill { font-size: 12px; }
+.modal .hint-inline { font-family: var(--mono); font-size: 10px; letter-spacing: .1em; }
+.g-lead { font: 13px/1.9 var(--sans); color: var(--muted); }
+.g-sec { font: 500 11px/1 var(--mono); letter-spacing: .22em; color: var(--muted); }
+.g-sec em { font-family: var(--sans); letter-spacing: 0; }
+
+.ai-note {
+  font: 12px/1.85 var(--sans); color: var(--muted);
+  background: rgba(255, 255, 255, .035); border: 1px solid var(--line);
+  border-radius: 12px; padding: 12px 14px; margin: 0 0 4px;
+}
+.ai-note b { color: var(--ink); font-weight: 600; }
+
+/* 详情：元信息走等宽小字，正文是衬线 —— 那是他自己写下来的话 */
+.meta {
+  display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 15px;
+  font: 400 10px/1 var(--mono); letter-spacing: .16em;
+}
+.meta .tag { padding: 6px 11px; border-radius: 999px; border: 1px solid currentColor; opacity: .9; }
+.v-body img, .v-body video {
+  width: 100%; border-radius: 12px; display: block; background: #000;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .5);
+}
+.v-body p {
+  white-space: pre-wrap; margin: 0;
+  font: 15px/2 var(--serif); color: var(--ink); letter-spacing: .02em;
+}
 
 /* ── 录制中 ── */
 #rec-overlay {
@@ -296,10 +610,12 @@ button.danger:hover { background: rgba(255, 139, 128, .1); }
     overflow-x: auto; scrollbar-width: none;
   }
   #hud-islands::-webkit-scrollbar { display: none; }
-  .isl { width: auto; flex: none; padding: 8px 12px; }
+  .isl { width: auto; flex: none; padding: 8px 13px; }
   .isl:hover { transform: none; }
   #hint { display: none; }
   /* 竖屏底部从下往上：时间轴 → 岛屿列表 → 记一刻，互不打架 */
+  /* 速记条一展开就顶到岛屿列表上，让它先退开 */
+  body.quick #hud-islands { opacity: 0; pointer-events: none; }
   #btn-add {
     right: 14px; bottom: 150px; top: auto;
     width: 54px; height: 54px; padding: 0; border-radius: 50%;
@@ -309,7 +625,7 @@ button.danger:hover { background: rgba(255, 139, 128, .1); }
   #btn-add .ico { margin: 0; font-size: 26px; line-height: 1; }
   #toast { top: 70px; max-width: calc(100vw - 32px); }
   .modal { padding: 14px; }
-  .modal-card { padding: 18px; }
+  .modal-card { padding: 20px 18px 18px; border-radius: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

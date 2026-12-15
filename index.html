@@ -25,7 +25,9 @@
     <div class="top-actions">
       <button id="btn-blueprint" class="ghost" title="换这座岛的图纸" hidden>图纸</button>
       <button id="btn-reset" class="ghost" title="回到全景">全景</button>
+      <button id="btn-ai" class="ghost" title="让它自己认岛：配一个 Anthropic API key">AI</button>
       <button id="btn-sample" class="ghost" title="载入示例数据">示例</button>
+      <button id="btn-clean" class="ghost" title="藏起所有界面，方便截图录像（Esc 或 H 退出）">净屏</button>
     </div>
   </header>
 
@@ -33,7 +35,7 @@
   <aside id="hud-islands"></aside>
 
   <!-- 底部提示 -->
-  <div id="hint">拖拽旋转 · 滚轮缩放 · 点击岛屿单独查看 · 点击记忆球打开</div>
+  <div id="hint">拖拽旋转 · 滚轮缩放 · 点击岛屿单独查看 · 点击记忆球打开 · N 记一句 / V 说一句</div>
 
   <!-- 时间轴：回放整座心灵世界的生长 -->
   <div id="timeline" hidden>
@@ -48,15 +50,29 @@
     <button id="tl-now">现在</button>
   </div>
 
-  <!-- 新增按钮 -->
+  <!-- 速记：一句话一颗球。点开或按 N 展开，回车就落地 -->
   <button id="btn-add"><span class="ico">＋</span><span class="lbl">记下这一刻</span></button>
+  <div id="quick" hidden>
+    <button id="q-island" class="q-chip" title="落到哪座岛"></button>
+    <input id="q-in" type="text" maxlength="80" placeholder="一句话，回车就是一颗球…" />
+    <button id="q-voice" class="q-chip q-voice" title="说一句（按 V）" hidden aria-label="语音输入">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+           stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="9" y="2" width="6" height="11" rx="3" />
+        <path d="M5 11a7 7 0 0 0 14 0" /><path d="M12 18v3" />
+      </svg>
+    </button>
+    <button id="q-emo" class="q-chip q-emo" title="当时是什么情绪"><i class="q-dot"></i></button>
+    <button id="q-more" class="q-chip" title="加图 / 改日期 / 调情绪配比">⋯</button>
+    <div id="q-pop" class="q-pop" hidden></div>
+  </div>
 
   <!-- 上传面板 -->
   <div id="modal-add" class="modal">
     <div class="modal-card">
+      <button class="close" data-close aria-label="关闭">×</button>
       <div class="modal-head">
-        <h2>记下这一刻</h2>
-        <button class="close" data-close>×</button>
+        <h2 id="add-title">记下这一刻</h2>
       </div>
 
       <div class="field">
@@ -106,15 +122,58 @@
   <!-- 记忆详情 -->
   <div id="modal-view" class="modal">
     <div class="modal-card view">
+      <button class="close" data-close aria-label="关闭">×</button>
       <div class="modal-head">
         <h2 id="v-title">标题</h2>
-        <button class="close" data-close>×</button>
       </div>
       <div id="v-meta" class="meta"></div>
       <div id="v-body" class="v-body"></div>
       <div class="modal-foot">
         <button id="btn-delete" class="danger">删除这段记忆</button>
         <button class="ghost" data-close>关闭</button>
+        <button id="btn-edit" class="primary">改一改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 让它自己认岛 -->
+  <div id="modal-ai" class="modal">
+    <div class="modal-card">
+      <button class="close" data-close aria-label="关闭">×</button>
+      <div class="modal-head">
+        <h2>让它自己认岛</h2>
+      </div>
+
+      <p class="g-lead">配好以后，速记就不用自己选岛了：敲一句话回车，
+        球先升到中央总部，等它被认出属于哪座岛，再飞过去 ——
+        哪座岛都装不下的时候，还会给你长一座新岛出来。</p>
+
+      <div class="field">
+        <label>用哪家</label>
+        <div id="ai-provider" class="pills"></div>
+      </div>
+
+      <div class="field">
+        <label>API key <span class="hint-inline" id="ai-where"></span></label>
+        <input id="ai-key" type="password" autocomplete="off" spellcheck="false"
+               placeholder="粘贴在这里" />
+      </div>
+
+      <div class="field">
+        <label>模型 <span class="hint-inline">报「模型不存在」就来这里换 —— 模型名是会下线的</span></label>
+        <input id="ai-model" type="text" autocomplete="off" spellcheck="false" />
+      </div>
+
+      <p class="ai-note">
+        <b>只发文字。</b>图片和视频一个字节都不会离开这台机器。
+        key 存在本机 localStorage，请求从你的浏览器直连服务商，不过任何中间人 ——
+        所以这套只适合自己用；要发给别人，key 得挪到一层后端代理后面去。
+      </p>
+
+      <div class="modal-foot">
+        <button id="btn-ai-clear" class="danger">删掉 key</button>
+        <button class="ghost" data-close>取消</button>
+        <button id="btn-ai-save" class="primary">存下来</button>
       </div>
     </div>
   </div>
@@ -122,15 +181,29 @@
   <!-- 图纸图鉴：挑这座岛最后要长成什么样 -->
   <div id="modal-gallery" class="modal">
     <div class="modal-card gallery">
+      <button class="close" data-close aria-label="关闭">×</button>
       <div class="modal-head">
         <h2 id="g-title">图纸</h2>
-        <button class="close" data-close>×</button>
       </div>
       <p class="g-lead">这座岛是什么地方、最后长成什么样，都由你挑。<b>选的是终点，攒的是过程</b> —— 记忆会推着它一阶一阶长过去。</p>
       <h3 class="g-sec">地貌 <em>换一层皮，岛的轮廓不变</em></h3>
       <div id="g-terrain" class="g-terrain"></div>
       <h3 class="g-sec">图纸 <em>中央那座建筑，一代代换下去</em></h3>
       <div id="g-grid" class="g-grid"></div>
+    </div>
+  </div>
+
+  <!-- 问一句：不再借浏览器那个灰盒子。要放九颗球进来，那九颗球就先摆在这一格上给你看 -->
+  <div id="modal-ask" class="modal">
+    <div class="modal-card ask">
+      <button class="close" data-close aria-label="关闭">×</button>
+      <div class="modal-head"><h2 id="ask-title">…</h2></div>
+      <div id="ask-orbs" class="orbs" hidden></div>
+      <p id="ask-body" class="ask-body"></p>
+      <div class="modal-foot">
+        <button id="ask-no" class="ghost">不了</button>
+        <button id="ask-yes" class="primary">好</button>
+      </div>
     </div>
   </div>
 

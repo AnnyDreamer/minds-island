@@ -52,3 +52,32 @@ export function setTerrain(islandId, tid) {
   load().terrains[islandId] = tid;
   save();
 }
+
+/**
+ * 上一次记下这一刻时选的岛和情绪配比。
+ * 速记条不问这两样，直接沿用 —— 人连着记的几条，往往落在同一座岛、
+ * 带着相近的情绪；每次都从「家庭岛 + 乐乐 100%」重来才是反直觉的那一个。
+ */
+export function getLastPick() {
+  const p = load().lastPick;
+  return p && p.islandId ? p : null;
+}
+
+export function setLastPick(islandId, emotions) {
+  load().lastPick = { islandId, emotions };
+  save();
+}
+
+/** 这个世界自己长出来的岛（不是 config.js 里内置那五座） */
+export function getIslands() {
+  const list = load().islands;
+  return Array.isArray(list) ? list : [];
+}
+
+export function saveIsland(def) {
+  const list = getIslands();
+  if (list.some(d => d.id === def.id)) return;
+  list.push(def);
+  load().islands = list;
+  save();
+}

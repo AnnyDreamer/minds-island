@@ -5,6 +5,9 @@ const DB_NAME = 'mind-islands';
 const DB_VER = 1;
 const STORE = 'moments';
 
+// 桌面版的另一扇窗口只接收变更通知，记录仍从本地数据库读取。
+const changes = globalThis.location?.protocol === 'islands:'
+  ? new BroadcastChannel('mind-islands:changes') : null;
 const mem = new Map();
 let dbPromise = null;
 let degraded = false;
@@ -44,7 +47,10 @@ async function withStore(mode, fn) {
     const store = t.objectStore(STORE);
     let out;
     try { out = fn(store); } catch (e) { reject(e); return; }
-    t.oncomplete = () => resolve(out && 'result' in out ? out.result : out);
+    t.oncomplete = () => {
+      if (mode === 'readwrite') changes?.postMessage('changed');
+      resolve(out && 'result' in out ? out.result : out);
+    };
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error);
   }).catch(err => {

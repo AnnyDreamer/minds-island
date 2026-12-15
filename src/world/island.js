@@ -32,6 +32,62 @@ function rockMaterial(color = '#655d7d') {
   return mat;
 }
 
+/**
+ * 草木材质：树、藤蔓、石头。颜色是造几何时就烧进顶点色的（props.js 的 tint()），
+ * 这里只负责一件事 —— 岛荒了以后把它们往冷灰里退。
+ *
+ * 这里曾经还按季节给叶子换色。拿掉了 —— 树四季长青。原因在 seasons.js：
+ * 共用一个材质就没法在着色器里分清谁是叶子、谁是茅草屋顶，只能猜。
+ *
+ * 建筑不走这条材质，走下面的 structMaterial()。
+ */
+const _ash = new THREE.Color(), _ash2 = new THREE.Color();
+
+function floraMaterial() {
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true,
+  });
+  const uni = { uWither: { value: 0 } };
+  mat.userData.wither = uni;
+
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.uWither = uni.uWither;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uWither;')
+      .replace('#include <color_fragment>', `
+      #ifdef USE_COLOR
+        vec3 leafCol = vColor;
+        // 荒了：整棵树往冷灰里退 —— 不是变暗，是颜色淡出去。
+        // 退到 0.5 就停：留得住一点绿，看着是「这曾经是绿的，现在淡了」，
+        // 退满了只剩一片灰，说的是「这里什么都没有过」—— 那不是同一句话。
+        if (uWither > 0.001) {
+          float ash = dot(leafCol, vec3(0.34, 0.50, 0.16));
+          leafCol = mix(leafCol, vec3(ash * 0.92, ash * 0.95, ash * 1.07), uWither * 0.50);
+        }
+        diffuseColor.rgb *= leafCol;
+      #endif
+      `);
+  };
+  return mat;
+}
+
+/**
+ * 建筑材质：和草木分开的一层皮。
+ *
+ * 分开是因为它们本来就不是一回事。荒是「人不来了」，草木会跟着淡下去，
+ * 房子不会 —— 木头还是木色，红瓦还是红瓦，只是没人推那扇门了。
+ * 「人走了，房子还在」比「连房子一起褪成灰」说得准。
+ *
+ * 顺带修掉一个共用材质白捡的毛病：荒岛上建筑和树被推成同一个冷灰，
+ * 只剩亮度差，一眼分不出哪个是房子哪个是树。
+ * 建筑的光（窗户、灯）归 glowMat 管，那一层该灭还是灭。
+ */
+function structMaterial() {
+  return new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true,
+  });
+}
+
 /** 第 i 颗记忆球落在第几圈、圈里第几格（外圈容量更大） */
 function ringSlot(i) {
   const per = WORLD.orbPerRing || 8;
@@ -65,18 +121,12 @@ export class Island {
     this.tint = this.baseColor.clone();
     this._pulse = 0;
 
-    const a = (index / total) * Math.PI * 2 - Math.PI / 2;
-    this.angle = a;
-    this.home = new THREE.Vector3(
-      Math.cos(a) * WORLD.ringRadius,
-      Math.sin(index * 2.1) * 2.6,
-      Math.sin(a) * WORLD.ringRadius
-    );
-    this.phase = index * 1.37;
+    this.home = new THREE.Vector3();
+    this.setSlot(index, total);
 
     this.group = new THREE.Group();
     this.group.position.copy(this.home);
-    this.group.rotation.y = -a;
+    this.group.rotation.y = -this.angle;
     this.group.userData.island = this;
 
     // 岛屿本体单独一层：记忆越多，这一层整体长大
@@ -85,6 +135,8 @@ export class Island {
     this.group.add(this.land);
     this.landTarget = 1;
     this.dimTarget = 1;      // 专注某座岛时，其余的缩走
+    this.wither = 0;         // 荒度：很久没有新记忆，这座岛的光会淡下去
+    this._moteFade = 1;
 
     this.build();
   }
@@ -96,7 +148,7 @@ export class Island {
     outer.rotation.y = sp.yaw || 0;
     outer.visible = false;
     const inner = new THREE.Group();
-    if (sp.solid) inner.add(new THREE.Mesh(sp.solid, this.floraMat));
+    if (sp.solid) inner.add(new THREE.Mesh(sp.solid, this.structMat));
     if (sp.glow) {
       const g = new THREE.Mesh(sp.glow, this.glowMat);
       g.raycast = () => {};
@@ -125,7 +177,7 @@ export class Island {
     this.stages = makeLandmarkStages(this.def.id, bp, rand, this.surfaceY).map(st => {
       const pair = { solid: null, glow: null, spins: [] };
       if (st.solid) {
-        pair.solid = new THREE.Mesh(st.solid, this.floraMat);
+        pair.solid = new THREE.Mesh(st.solid, this.structMat);
         pair.solid.visible = false;
         pair.solid.userData.island = this;
         this.land.add(pair.solid);
@@ -137,6 +189,9 @@ export class Island {
         this.land.add(pair.glow);
       }
       for (const sp of st.spinners) pair.spins.push(this._mountSpinner(sp));
+      if (pair.solid) pair.solid.rotation.y = st.yaw;
+      if (pair.glow) pair.glow.rotation.y = st.yaw;
+      pair.labelHeight = st.labelHeight;
       return pair;
     });
     this._stage = -1;
@@ -144,7 +199,7 @@ export class Island {
     // 周边建筑：每 2.5 条记忆盖起一座
     this.structSeq = struct;
     if (struct.solidGeo) {
-      this.structures = new THREE.Mesh(struct.solidGeo, this.floraMat);
+      this.structures = new THREE.Mesh(struct.solidGeo, this.structMat);
       this.structures.geometry.setDrawRange(0, 0);
       this.structures.userData.island = this;
       this.land.add(this.structures);
@@ -172,7 +227,7 @@ export class Island {
   driftMotes(t, dt) {
     const m = this.terrain.motes;
     const mat = this.motes.material;
-    mat.opacity = m.opacity[0] + Math.sin(t * 1.6 + this.phase) * m.opacity[1];
+    mat.opacity = (m.opacity[0] + Math.sin(t * 1.6 + this.phase) * m.opacity[1]) * this._moteFade;
 
     if (!m.drift) {
       this.motes.position.y = Math.sin(t * 0.55 + this.phase) * 0.16;
@@ -287,10 +342,9 @@ export class Island {
     );
     this.land.add(this.rock);
 
-    const floraMat = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true,
-    });
+    const floraMat = floraMaterial();
     this.floraMat = floraMat;
+    this.structMat = structMaterial();
 
     // ── 树、石、藤蔓：记忆越多，长出来的越多
     const gr = makeGrowth(rand, surfaceY, edge, lots, this.terrain);
@@ -440,9 +494,8 @@ export class Island {
     }
     this.tint = mixed;
 
-    this.topMat.color.copy(this.ground).lerp(mixed, this.terrain.tintMix);
     this.topMat.emissive.copy(mixed);
-    this.topMat.emissiveIntensity = n ? Math.min(0.13, 0.03 + n * 0.013) : 0.025;
+    this._topGlow = n ? Math.min(0.13, 0.03 + n * 0.013) : 0.025;
 
     // 记忆供能：岛上长出多少草木，由记忆数决定
     const grow = (mesh, seq, base, per) => {
@@ -481,10 +534,10 @@ export class Island {
     this.motes.geometry.setDrawRange(0, flies);
     // 球多了就整体缩小，不然岛会被裹住
     this._orbScale = n > 12 ? Math.max(0.60, 1 - (n - 12) * 0.017) : 1;
-    if (!mo.color) this.motes.material.color.copy(mixed).lerp(new THREE.Color('#ffffff'), 0.35);
+    if (!mo.color) this._moteTint = mixed.clone().lerp(new THREE.Color('#ffffff'), 0.35);
 
     this.rock.material.emissive.copy(mixed);
-    this.rock.material.emissiveIntensity = n ? Math.min(0.07, n * 0.008) : 0;
+    this._rockGlow = n ? Math.min(0.07, n * 0.008) : 0;
 
     if (this.pond) {
       this.pond.material.color.copy(mixed).multiplyScalar(0.42);
@@ -492,8 +545,9 @@ export class Island {
     }
 
     this.haloMat.uniforms.uColor.value.copy(mixed);
-    this._haloBase = n ? Math.min(0.22, 0.07 + n * 0.018) : 0;
-    this.haloMat.uniforms.uStrength.value = this._haloBase;
+    this._haloGlow = n ? Math.min(0.22, 0.07 + n * 0.018) : 0;
+
+    this.paintWither();   // 情绪色刷完，最后按荒度褪一道
 
     // 拖时间轴时 refresh 会被高频调用，标签纹理只在数字真的变了才重画
     if (this._labelN !== n) {
@@ -504,7 +558,70 @@ export class Island {
     }
   }
 
+  /**
+   * 荒度 0..1：很久没有新记忆的岛，光会慢慢淡下去。
+   *
+   * 这不是惩罚，是提醒 —— 一条新记忆就能让它整座亮回来。
+   * 所以荒只动颜色和光，不动已经长出来的草木：记忆还在，岛还在，只是没人来了。
+   */
+  setWither(k) {
+    const w = Math.max(0, Math.min(1, k || 0));
+    if (Math.abs(w - this.wither) < 0.004) return;
+    this.wither = w;
+    this.paintWither();
+  }
+
+  /** 把情绪色算出来的那套，按荒度褪一道再刷上去 */
+  paintWither() {
+    const w = this.wither;
+    const mixed = this.tint;
+
+    // 地表：往冷灰退。不是压暗 —— 压暗只会脏，退色才像是「光走了」
+    this.topMat.color.copy(this.ground).lerp(mixed, this.terrain.tintMix);
+    if (w > 0.001) {
+      const c = this.topMat.color;
+      const ash = c.r * 0.34 + c.g * 0.50 + c.b * 0.16;
+      this.topMat.color.lerp(_ash.setRGB(ash * 0.92, ash * 0.95, ash * 1.07), w * 0.72);
+    }
+    this.topMat.emissiveIntensity = this._topGlow * (1 - w * 0.85);
+
+    // 岩体不再由内往外透光，边缘那圈柔光也淡下去
+    this.rock.material.emissiveIntensity = this._rockGlow * (1 - w * 0.9);
+    this._haloBase = this._haloGlow * (1 - w * 0.88);
+    this.haloMat.uniforms.uStrength.value = this._haloBase;
+
+    this.floraMat.userData.wither.uWither.value = w;
+
+    // 萤火虫熄了，变成飘着的尘 —— 冷、大、暗。
+    // 这层颗粒本来就在，不用再造一层雾：你的萤火虫灭了变成灰，比凭空起雾说得更准。
+    const mo = this.terrain.motes;
+    const mm = this.motes.material;
+    if (this._moteTint) {
+      mm.color.copy(this._moteTint);
+      if (w > 0.001) mm.color.lerp(_ash.setRGB(0.62, 0.64, 0.70), w * 0.85);
+    } else if (w > 0.001) {
+      mm.color.copy(_ash.set(mo.color)).lerp(_ash2.setRGB(0.62, 0.64, 0.70), w * 0.7);
+    }
+    mm.size = mo.size * (1 + w * 0.85);
+    this._moteFade = 1 - w * 0.55;
+  }
+
   pulse() { this._pulse = 1.0; }
+
+  /**
+   * 这座岛在环上的第几格、一共几格。
+   * 世界长出一座新岛时所有岛都要挪一格 —— 只改目标，挪的动作交给 update()。
+   */
+  setSlot(index, total) {
+    const a = (index / total) * Math.PI * 2 - Math.PI / 2;
+    this.angle = a;
+    this.home.set(
+      Math.cos(a) * WORLD.ringRadius,
+      Math.sin(index * 2.1) * 2.6,
+      Math.sin(a) * WORLD.ringRadius
+    );
+    this.phase = index * 1.37;
+  }
 
   /** 专注模式下让路：整组缩到看不见 */
   setDim(on) { this.dimTarget = on ? 0.001 : 1; }
@@ -515,7 +632,16 @@ export class Island {
     this.group.visible = d > 0.02;
     if (!this.group.visible) return;
 
-    this.group.position.y = this.home.y + Math.sin(t * 0.45 + this.phase) * 0.55;
+    // 让位：环上重排过就缓着挪过去，不瞬移
+    const p = this.group.position, k = Math.min(1, dt * 2.2);
+    p.x += (this.home.x - p.x) * k;
+    p.z += (this.home.z - p.z) * k;
+    p.y = this.home.y + Math.sin(t * 0.45 + this.phase) * 0.55;
+
+    // 转向也走最短那条弧，别为了几度绕一整圈
+    let da = -this.angle - this.group.rotation.y;
+    da = Math.atan2(Math.sin(da), Math.cos(da));
+    if (Math.abs(da) > 1e-4) this.group.rotation.y += da * k;
     this.group.rotation.y = -this.angle + Math.sin(t * 0.12 + this.phase) * 0.05;
 
     // 竖屏视野窄，标签按原尺寸会占掉半个屏幕
@@ -527,7 +653,7 @@ export class Island {
     // 岛屿长大：不突变，慢慢撑开
     const S = this.land.scale.x + (this.landTarget - this.land.scale.x) * Math.min(1, dt * 1.8);
     this.land.scale.setScalar(S);
-    this.label.position.y = 3.7 * S;
+    this.label.position.y = (this.stages[this._stage]?.labelHeight ?? 3.7) * S;
     // 旋转木马转起来，摩天轮转起来，风车也转起来
     for (const sp of this.spins) {
       if (sp.outer.visible) sp.inner.rotation[sp.axis] += dt * sp.speed;
